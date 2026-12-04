@@ -30,16 +30,16 @@ public static class CoreTest
         var sh = new Shelf(c);
         Func<string, string> text = n => { var b = c.GetFile(n); return b == null ? null : sjis.GetString(b); };
 
-        Console.WriteLine("--- アプリ棚を入れる");
+        Console.WriteLine("--- ランチャーを入れる");
         c.PutFile("AUTOEXEC.BAS", Encoding.ASCII.GetBytes("10 BLOAD \"AIRDECK.BIN\"\r\n"));
-        Check(sh.Read() == null, "最初は棚がない");
+        Check(sh.Read() == null, "最初はランチャーがない");
         Check(sh.BackupConflict() == null, "BAK がなければ衝突しない");
         string msg = sh.Install(airdesk, autoexec, false);
         Check(msg.Contains("AUTOEXEC.BAK") && text("AUTOEXEC.BAK").Contains("AIRDECK"), "元の AUTOEXEC.BAS を BAK に残す: " + msg);
-        Check(sh.AutoexecIsOurs() && text("AUTOEXEC.BAS").Contains("RUN \"AIRDESK.BAS\""), "AUTOEXEC.BAS がアプリ棚");
+        Check(sh.AutoexecIsOurs() && text("AUTOEXEC.BAS").Contains("RUN \"AIRDESK.BAS\""), "AUTOEXEC.BAS がランチャー");
         var ab = c.GetFile("AIRDESK.BAS");
         Check(ab[ab.Length - 1] == 0x1A && ab[ab.Length - 2] == 10 && Array.IndexOf(ab, (byte)0xB1) >= 0, "AIRDESK.BAS は MSX の文字コード + CRLF + 1Ah");
-        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n3\r\n", "空の棚");
+        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n3\r\n", "空のランチャー");
         c.PutFile("AUTOEXEC.BAS", Encoding.ASCII.GetBytes("10 BLOAD \"AIRFRAME.BIN\"\r\n"));
         Check(sh.BackupConflict() == "AirFrame", "BAK があるときはほかの AUTOEXEC.BAS を知らせる");
         Check(Throws(() => sh.Install(airdesk, autoexec, false)) != null, "そのままでは置き換えない");
@@ -51,7 +51,7 @@ public static class CoreTest
         sh.Add(new List<AppDef> { AppDef.FddLink(fddBin) }, log.Add);
         Check(c.GetFile("FDDLINK.BIN").Length == fddBin.Length, "内蔵の FDDLINK.BIN を書き込む");
         Check(text("FDDLINK.APP") == "10 CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R\r\n20 RUN \"AIRDESK.BAS\"\r\n\x1A", "FDDLINK.APP");
-        Check(text("AIRDESK.CAT").EndsWith("FDDLINK,FDD ﾘﾝｸ  DSK <-> FDD\r\n"), "棚に FDD リンク");
+        Check(text("AIRDESK.CAT").EndsWith("FDDLINK,FDD ﾘﾝｸ  DSK <-> FDD\r\n"), "ランチャーに FDD リンク");
         Check(log.Any(l => l.Contains("FDDLINK.BIN")), "書き込んだファイルを知らせる");
 
         string tmp = Path.Combine(Path.GetTempPath(), "airdesk-core-" + Guid.NewGuid().ToString("N"));
@@ -72,19 +72,25 @@ public static class CoreTest
         Console.WriteLine("--- 自動起動・外す");
         sh.SetAuto("TEST1", 5);
         Check(text("AIRDESK.CAT").StartsWith("AIRDESK1\r\nTEST1\r\n5\r\n"), "自動起動と待ち秒数");
-        Check(Throws(() => sh.SetAuto("NOPE", 3)) != null, "棚にない ID は断る");
+        Check(Throws(() => sh.SetAuto("NOPE", 3)) != null, "ランチャーにない ID は断る");
         Check(Throws(() => sh.SetAuto("TEST1", 31)) != null, "待ち時間は 30 秒まで");
         sh.Remove("TEST1");
         Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n5\r\nFDDLINK,FDD ﾘﾝｸ  DSK <-> FDD\r\n" && !sh.HasLauncher("TEST1"), "外すと自動起動も解除し、起動ファイルを消す");
 
-        Console.WriteLine("--- FDD リンク (MSX 側は fake-msx.ps1)");
+        Console.WriteLine("--- ランチャーへの依頼 (MSX はランチャーのメニュー画面)");
+        Check(new LauncherLink(c).Hold(3), "HOLD に答える");
+        System.Threading.Thread.Sleep(500);
+
+        Console.WriteLine("--- FDD リンク (MSX 側は fake-msx.ps1。最初はランチャーにいる)");
         bool confirmed = false;
         var progress = new List<int>();
-        var link = new FddLink(c) { PollMs = 150, Confirm = () => confirmed = true, Progress = (d, t) => progress.Add(d) };
+        var flog = new List<string>();
+        var link = new FddLink(c) { PollMs = 150, Confirm = () => confirmed = true, Progress = (d, t) => progress.Add(d), Log = flog.Add };
         var dsk = new byte[1440 * 512];
         new Random(21).NextBytes(dsk);
         dsk[0x13] = 1440 & 255; dsk[0x14] = 1440 >> 8; dsk[0x15] = 0xF9;
         link.Write(dsk);
+        Check(flog.Any(l => l.Contains("ランチャーから起動")) && flog.Any(l => l.Contains("起動しました")), "FDD リンクが動いていなければランチャーから起動する: " + string.Join(" / ", flog));
         Check(File.ReadAllBytes(floppy).SequenceEqual(dsk), "書き込むと FDD が DSK と同じ");
         Check(confirmed, "MSX での確認を知らせる");
         Check(progress.Last() == 1440 && progress.Count == 6, "進み具合: " + string.Join(",", progress));
@@ -102,6 +108,15 @@ public static class CoreTest
         info = link.Format(2);
         Check(info != null && info[0] == 1440, "2DD でフォーマット");
         Check(Throws(() => link.Write(new byte[100])).Contains("512 バイト単位"), "大きさがおかしい DSK は断る");
+
+        Console.WriteLine("--- PC から MSX のアプリを起動");
+        var llog = new List<string>();
+        string lm = LauncherLink.Launch(c, "TEST1", llog.Add);
+        Check(lm.Contains("起動しました") && llog.Any(l => l.Contains("FDD リンクを終わらせて")), "FDD リンクが動いていたら終わらせてから起動する: " + lm + " / " + string.Join(" / ", llog));
+        string le = Throws(() => LauncherLink.Launch(c, "TEST1", null));
+        Check(le != null && le.Contains("応答しません"), "ほかのアプリが動いているときは、ランチャーに戻すよう伝える: " + le);
+        string fe = Throws(() => new FddLink(c) { PollMs = 150 }.Read());
+        Check(fe != null && fe.Contains("ランチャーのメニュー画面"), "FDD 操作でも同じ: " + fe);
 
         Console.WriteLine(fail == 0 ? "all passed" : fail + " failed");
         return fail == 0 ? 0 : 1;

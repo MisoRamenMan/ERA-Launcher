@@ -22,7 +22,7 @@ foreach ($name in 'drives', 'fddlink') {
     & .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war "--lst=build/$name.lst" "--sym=build/$name.sym" $tmp
     if ($LASTEXITCODE -ne 0) { throw "assemble failed: $name" }
 }
-# Windows アプリ (アプリ棚の BASIC と FDDLINK.BIN を埋め込む)。.NET Framework 4.x 付属の csc を使う
+# Windows アプリ (ランチャーの BASIC と FDDLINK.BIN を埋め込む)。.NET Framework 4.x 付属の csc を使う
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 $icon = if (Test-Path app\AirDesk.ico) { '/win32icon:app\AirDesk.ico' } else { $null }

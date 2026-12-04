@@ -17,8 +17,11 @@
 ;     FORMAT <n>                  n = 0: フォーマットの選択肢を返す (CHOICES <文字列>、改行は |)
 ;                                 n = 1..9: MSX で確認してから、その形式で FDD をフォーマット
 ;                                 (Nextor の _FORMAT。使えなければディスク ROM の DSKFMT を直接呼ぶ)
+;     PING                        動いていれば DONE を返す
+;     QUIT                        DONE を返して終わる (BASIC に戻り、ランチャーが開く)
 ;  MSX -> PC  DCPY.STS  "FDDLINK <seq> <結果>"
 ;     DONE / INFO <total> <media> / CHOICES <文字列> / BUSY CONFIRM / ABORT / ERR <理由> [<数>]
+;     READY (起動したとき。seq は起動時に残っていた依頼の番号)
 ;  起動時に残っている DCPY.REQ は実行しない (起動後に来た依頼だけ)。
 ;
 ;  ファイルは DOS1 の FCB の関数で読み書きする (BASIC から起動した環境では
@@ -101,9 +104,14 @@ start:
         ld hl,0
         ld (lastseq),hl
         call read_req
-        jr nz,main
+        jr nz,.ready
         ld hl,(seq)
         ld (lastseq),hl
+        ; 起動したことを PC に知らせる (PC から起動したとき、これを待ってから依頼を出す)
+.ready: call sts_begin
+        ld hl,s_r_ready
+        call app_str
+        call sts_end
 
 ; ---------------------------------------------------------------------------
 main:   ld hl,s_wait
@@ -140,17 +148,35 @@ main:   ld hl,s_wait
         ld de,c_format
         call streq
         jr z,.f
+        ld hl,cmd
+        ld de,c_ping
+        call streq
+        jr z,.p
+        ld hl,cmd
+        ld de,c_quit
+        call streq
+        jr z,.q
         ld hl,s_e_cmd
         call sts_err0
         jr main
 .f:     call cmd_format
         jr main
+.p:     call sts_begin              ; PING: 動いているかの確認
+        ld hl,s_r_done
+        call app_str
+        call sts_end
+        jp main
+.q:     call sts_begin              ; QUIT: 終わってランチャーに戻る
+        ld hl,s_r_done
+        call app_str
+        call sts_end
+        jp exit
 .w:     call cmd_write
-        jr main
+        jp main
 .r:     call cmd_read
-        jr main
+        jp main
 .i:     call cmd_info
-        jr main
+        jp main
 
 exit:   ld hl,(old_diskve)
         ld (DISKVE),hl
@@ -970,6 +996,9 @@ c_write:    db "WRITE", 0
 c_read:     db "READ", 0
 c_info:     db "INFO", 0
 c_format:   db "FORMAT", 0
+c_ping:     db "PING", 0
+c_quit:     db "QUIT", 0
+s_r_ready:  db "READY", 0
 s_r_choices: db "CHOICES ", 0
 s_r_fmtfail: db "ERR FMTFAIL ", 0
 s_e_choice: db "CHOICE", 0

@@ -332,7 +332,7 @@ public static class FddEmu
         Req("FDDLINK 5 INFO");                  // 起動前から残っている依頼
         Run(150);
         Check(Screen().Contains("FDD: B:") && Screen().Contains("ESERAMair: A:"), "FDD = B:、ESERAMair = A: と表示");
-        Check(Sts() == null, "起動前の依頼は実行しない");
+        Check(Sts() == "FDDLINK 5 READY\r\n", "起動前の依頼は実行せず、起動したことを知らせる: " + Sts());
         Check((cpu.Mem[0xF323] | cpu.Mem[0xF324] << 8) != 0xF100, "ディスクエラーの処理を差し替える");
 
         Console.WriteLine("--- INFO");
@@ -437,10 +437,22 @@ public static class FddEmu
         seq++; Req("FDDLINK " + seq + " ERASE"); Run(70);
         Check(Sts() == "FDDLINK " + seq + " ERR COMMAND\r\n", "COMMAND: " + Sts());
 
+        Console.WriteLine("--- PING");
+        seq++; Req("FDDLINK " + seq + " PING"); Run(70);
+        Check(Sts() == "FDDLINK " + seq + " DONE\r\n" && !exited, "動いていれば DONE: " + Sts());
+
         Console.WriteLine("--- ESC で終了");
         keys.Enqueue(27);
         Run(70);
         Check(exited, "BASIC に戻る");
+        Check((cpu.Mem[0xF323] | cpu.Mem[0xF324] << 8) == 0xF100, "ディスクエラーの処理を元に戻す");
+
+        Console.WriteLine("--- QUIT (PC から終わらせる)");
+        Boot();
+        Run(150);
+        Check(Sts() == "FDDLINK 0 READY\r\n", "依頼が残っていないときの READY: " + Sts());
+        Req("FDDLINK 7 QUIT"); Run(70);
+        Check(Sts() == "FDDLINK 7 DONE\r\n" && exited, "DONE を返して BASIC に戻る: " + Sts());
         Check((cpu.Mem[0xF323] | cpu.Mem[0xF324] << 8) == 0xF100, "ディスクエラーの処理を元に戻す");
 
         Console.WriteLine("--- FDD がない構成");

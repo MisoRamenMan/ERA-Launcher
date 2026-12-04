@@ -52,11 +52,11 @@ try {
     $out = AD install
     $d = Dump
     Check ((Text $d 'AUTOEXEC.BAK') -match 'AIRFRAME') 'install: 元の AUTOEXEC.BAS を BAK に残す'
-    Check ((Text $d 'AUTOEXEC.BAS') -match 'RUN "AIRDESK.BAS"') 'install: AUTOEXEC.BAS がアプリ棚'
+    Check ((Text $d 'AUTOEXEC.BAS') -match 'RUN "AIRDESK.BAS"') 'install: AUTOEXEC.BAS がランチャー'
     $ab = FileBytes $d 'AIRDESK.BAS'
     Check ($ab[-1] -eq 0x1A -and $ab[-2] -eq 10 -and $ab[-3] -eq 13) 'install: AIRDESK.BAS は CRLF + 1Ah'
     Check ([Array]::IndexOf($ab, [byte]0xB1) -ge 0) 'install: 半角カナが 1 バイトの MSX コード'
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`n") 'install: 空の棚 (待ち 3 秒)'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`n") 'install: 空のランチャー (待ち 3 秒)'
 
     # 2 回目の install は BAK を作り直さない
     $out = AD install
@@ -72,26 +72,26 @@ try {
     $out = AD add $ini $ini2
     $d = Dump
     Check ((FileBytes $d 'TEST.BIN').Length -eq 100) 'add: アプリのファイルを書き込む'
-    Check ((Text $d 'TEST1.APP') -eq "10 CLEAR 200,&HA000:BLOAD`"TEST.BIN`",R`r`n20 RUN `"AIRDESK.BAS`"`r`n" + [char]0x1A) 'add: 起動ファイル (戻ると棚に戻る)'
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: 棚に 2 つ並ぶ'
+    Check ((Text $d 'TEST1.APP') -eq "10 CLEAR 200,&HA000:BLOAD`"TEST.BIN`",R`r`n20 RUN `"AIRDESK.BAS`"`r`n" + [char]0x1A) 'add: 起動ファイル (戻るとランチャーに戻る)'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: ランチャーに 2 つ並ぶ'
 
     # もう一度 add しても重複しない (最新版の書き直し)
     [IO.File]::WriteAllBytes((Join-Path $tmp 'proj\build\TEST.BIN'), [byte[]](1..120))
     $out = AD push $ini
     $d = Dump
     Check ((FileBytes $d 'TEST.BIN').Length -eq 120) 'push: 最新版で上書き'
-    Check (([regex]::Matches((Text $d 'AIRDESK.CAT'), 'TEST1,')).Count -eq 1) 'push: 棚で重複しない'
+    Check (([regex]::Matches((Text $d 'AIRDESK.CAT'), 'TEST1,')).Count -eq 1) 'push: ランチャーで重複しない'
 
     $out = AD auto test2 -Wait 5
     Check ((Text (Dump) 'AIRDESK.CAT') -match "^AIRDESK1`r`nTEST2`r`n5`r`n") 'auto: 自動起動と待ち秒数'
     $out = AD auto NOPE
-    Check ($out -match 'ありません') 'auto: 棚にない ID はエラー'
+    Check ($out -match 'ありません') 'auto: ランチャーにない ID はエラー'
     $out = AD list
     Check ($out -match '\* TEST2' -and $out -notmatch '起動ファイルがありません') 'list: 表示'
 
     $out = AD remove TEST2
     $d = Dump
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n5`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`n") 'remove: 棚から外し、自動起動も解除'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n5`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`n") 'remove: ランチャーから外し、自動起動も解除'
     Check ($null -eq (FileBytes $d 'TEST2.APP')) 'remove: 起動ファイルを消す'
 
     # 全角のタイトルは断る
@@ -194,7 +194,7 @@ else {
         for ($i = 0; $i -lt 50 -and -not $up; $i++) {
             try { $null = Invoke-WebRequest "http://localhost:$port2/fat/status" -UseBasicParsing -TimeoutSec 2; $up = $true } catch { Start-Sleep -Milliseconds 200 }
         }
-        $fake2 = Start-Job -ScriptBlock { param($p, $s, $f) & $s -Port $p -Floppy $f } -ArgumentList $port2, (Join-Path $PSScriptRoot 'fake-msx.ps1'), $floppy2
+        $fake2 = Start-Job -ScriptBlock { param($p, $s, $f) & $s -Port $p -Floppy $f -Menu } -ArgumentList $port2, (Join-Path $PSScriptRoot 'fake-msx.ps1'), $floppy2
         Start-Sleep -Milliseconds 800
         & "$root\build\CoreTest.exe" $port2 $floppy2 "$root\src" "$root\build\FDDLINK.BIN"
         Check ($LASTEXITCODE -eq 0) 'AirDeskCore.cs のテスト'

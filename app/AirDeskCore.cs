@@ -1,4 +1,4 @@
-// AirDesk の中身 (画面なし): ESERAMair の REST API、アプリ棚、FDD リンク
+// AirDesk の中身 (画面なし): ESERAMair の REST API、ランチャー、FDD リンク
 //  airdesk.ps1 と同じ動き。画面 (MainForm.cs) とテスト (tests\CoreTest.cs) から使う。
 //  C# 5 (.NET Framework 4.x 付属の csc) で書く。
 using System;
@@ -102,6 +102,14 @@ public class EseramClient
         return (d != null && d.ContainsKey("size")) ? Convert.ToInt64(d["size"]) : 0;
     }
 
+    // 依頼ファイル ("<magic> <seq> ...") の次の番号
+    public int NextSeq(string file, string magic)
+    {
+        var b = GetFile(file);
+        Match m;
+        return b != null && (m = Regex.Match(Encoding.ASCII.GetString(b), "^" + magic + @" (\d+)")).Success ? int.Parse(m.Groups[1].Value) % 30000 + 1 : 1;
+    }
+
     // RAM ディスクの空き (バイト)
     public long FreeSpace()
     {
@@ -141,7 +149,7 @@ public static class MsxText
     }
 }
 
-// ---------------------------------------------------------------- アプリ棚
+// ---------------------------------------------------------------- ランチャー
 public class ShelfApp
 {
     public string Id, Title;
@@ -244,7 +252,7 @@ public class AppDef
         Files.Add(new AppFile { Name = n, Path = path, Data = data });
     }
 
-    // 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらアプリ棚に戻る
+    // 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
     public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n20 RUN \"AIRDESK.BAS\"", Id + " の boot"); }
 
     // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)
@@ -270,7 +278,7 @@ public class Shelf
     public Catalog ReadInstalled()
     {
         var cat = Read();
-        if (cat == null) throw new Exception("アプリ棚がまだありません。先に「アプリ棚を入れる」を実行してください");
+        if (cat == null) throw new Exception("ランチャーがまだありません。先に「ランチャーを入れる」を実行してください");
         return cat;
     }
 
@@ -298,10 +306,10 @@ public class Shelf
         return AutoexecHint(cur);
     }
 
-    // AUTOEXEC.BAS をアプリ棚にする。戻り値は利用者への説明
+    // AUTOEXEC.BAS をランチャーにする。戻り値は利用者への説明
     public string Install(string airdeskBas, string autoexecBas, bool force)
     {
-        string msg = "アプリ棚を入れました。";
+        string msg = "ランチャーを入れました。";
         var cur = c.GetFile("AUTOEXEC.BAS");
         if (cur != null && !IsOurAutoexec(cur))
         {
@@ -330,6 +338,9 @@ public class Shelf
         foreach (var a in apps) foreach (var f in a.Files) need += f.Length - c.FileSize(f.Name);
         long free = c.FreeSpace();
         if (need + 4096 > free) throw new Exception(string.Format("ESERAMair の空きが足りません (必要 約 {0}KB / 空き {1}KB)", need / 1024, free / 1024));
+        // MSX がランチャーにいるときは、書き込みの間だけ依頼を見に行くのを止めてもらう (答えがなければそのまま書く)
+        long bytes = apps.Sum(a => a.Files.Sum(f => f.Length));
+        if (bytes > 8192 && new LauncherLink(c).Hold((int)(bytes / 16000) + 10) && log != null) log("  (MSX のランチャーに、書き込みの間だけ待ってもらいます)");
         foreach (var a in apps)
         {
             if (log != null) log(a.Id + ": " + a.Title);
@@ -350,7 +361,7 @@ public class Shelf
     {
         var cat = ReadInstalled();
         var e = cat.Find(id);
-        if (e == null) throw new Exception(id + " は棚にありません");
+        if (e == null) throw new Exception(id + " はランチャーにありません");
         cat.Apps.Remove(e);
         if (cat.Auto == id) cat.Auto = "";
         c.DeleteFile(id + ".APP");
@@ -362,13 +373,13 @@ public class Shelf
     {
         if (wait < 0 || wait > 30) throw new Exception("待ち時間は 0〜30 秒にしてください");
         var cat = ReadInstalled();
-        if (id.Length > 0 && cat.Find(id) == null) throw new Exception(id + " は棚にありません");
+        if (id.Length > 0 && cat.Find(id) == null) throw new Exception(id + " はランチャーにありません");
         cat.Auto = id;
         cat.Wait = wait;
         Write(cat);
     }
 
-    // 棚にあるのに起動ファイル (<ID>.APP) がないアプリ
+    // ランチャーにあるのに起動ファイル (<ID>.APP) がないアプリ
     public bool HasLauncher(string id) { return c.FileSize(id + ".APP") > 0; }
 }
 
@@ -390,16 +401,22 @@ public class FddLink
 
     void Say(string s) { if (Log != null) Log(s); }
 
-    void StartSeq()
-    {
-        var b = c.GetFile("DCPY.REQ");
-        Match m;
-        seq = b != null && (m = Regex.Match(Encoding.ASCII.GetString(b), @"^FDDLINK (\d+)")).Success ? int.Parse(m.Groups[1].Value) % 30000 + 1 : 1;
-    }
+    public bool AutoStart = true;           // FDD リンクが動いていなければ、MSX のランチャーから起動する
+    bool running;                           // 動いているのを確かめた
+
+    void StartSeq() { seq = c.NextSeq("DCPY.REQ", "FDDLINK"); }
     void NextSeq() { seq = seq % 30000 + 1; }
 
     // 依頼を書いて、同じ番号の返事が来るまで待つ。返事 (DONE などの部分) を返す
     string Call(string request, int firstTimeoutSec, int timeoutSec)
+    {
+        string r = TryCall(request, firstTimeoutSec, timeoutSec);
+        if (r == null) throw new Exception("MSX が応答しません。MSX でランチャーの「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
+        return r;
+    }
+
+    // 最初の返事が firstTimeoutSec 秒のうちに来なければ null
+    string TryCall(string request, int firstTimeoutSec, int timeoutSec)
     {
         c.PutFile("DCPY.REQ", Encoding.ASCII.GetBytes("FDDLINK " + seq + " " + request + "\r\n"));
         var sw = Stopwatch.StartNew();
@@ -424,9 +441,46 @@ public class FddLink
             if (sw.Elapsed.TotalSeconds > limit)
             {
                 if (heard) throw new Exception("MSX から返事がありません (" + limit + " 秒)。MSX の画面を確かめてください");
-                throw new Exception("MSX が応答しません。MSX でアプリ棚の「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
+                return null;
             }
         }
+    }
+
+    // FDD リンクが動いているか確かめ、動いていなければランチャーから起動する
+    public void EnsureRunning()
+    {
+        if (running) return;
+        StartSeq();
+        if (TryCall("PING", 5, 5) != null) { running = true; return; }      // 古い FDDLINK.BIN は ERR COMMAND を返すが、動いてはいる
+        if (!AutoStart) throw new Exception("MSX が応答しません。MSX でランチャーの「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
+        Say("FDD リンクが動いていないので、MSX のランチャーから起動します");
+        c.DeleteFile("DCPY.STS");
+        string r = new LauncherLink(c).Run("FDDLINK");
+        if (r == null) throw new Exception("MSX が応答しません。MSX をランチャーのメニュー画面にしてから、もう一度やってください (ほかのアプリが動いているときは、ESC などでランチャーに戻してください)");
+        if (r == "NOAPP") throw new Exception("ランチャーに FDD リンクがありません。FDD タブの「FDD リンクをランチャーに入れる」で入れてください");
+        if (r != "OK") throw new Exception("ランチャーが FDD リンクを起動できませんでした (" + r + ")");
+        var sw = Stopwatch.StartNew();
+        while (sw.Elapsed.TotalSeconds < 30)
+        {
+            Thread.Sleep(Math.Min(PollMs, 1000));
+            var b = c.GetFile("DCPY.STS");
+            if (b != null && Regex.IsMatch(MsxText.Decode(b), @"^FDDLINK \d+ READY"))
+            {
+                Say("FDD リンクが起動しました");
+                running = true;
+                return;
+            }
+        }
+        throw new Exception("FDD リンクが起動しませんでした (30 秒)。MSX の画面を確かめてください");
+    }
+
+    // 動いている FDD リンクを終わらせて、ランチャーに戻す。動いていなければ false
+    public bool Quit()
+    {
+        StartSeq();
+        string r = TryCall("QUIT", 4, 10);
+        running = false;
+        return r == "DONE";
     }
 
     public static string ErrorText(string r, int dskSectors)
@@ -442,7 +496,7 @@ public class FddLink
             case "SHORT": return "DCPY.DAT が途中で切れていました";
             case "CREATE": return "MSX が ESERAMair に DCPY.DAT を作れませんでした";
             case "FULL": return "ESERAMair の空きが足りず、MSX が DCPY.DAT を書けませんでした";
-            case "COMMAND": return "MSX 側の FDDLINK.BIN が古いようです (「FDD リンクを棚に入れる」で入れ直してください)";
+            case "COMMAND": return "MSX 側の FDDLINK.BIN が古いようです (FDD タブの「FDD リンクをランチャーに入れる」で入れ直してください)";
             case "CHOICE": return "フォーマットの種類の番号が違います";
             case "FMTFAIL":
                 {
@@ -475,6 +529,7 @@ public class FddLink
         int total = dsk.Length / 512;
         int bpb = BitConverter.ToUInt16(dsk, 0x13);
         if (bpb != total) Say("注意: DSK の中の総セクタ数 (" + bpb + ") とファイルの大きさ (" + total + " セクタ) が違います。ファイルの大きさで書き込みます");
+        EnsureRunning();
         CheckChunkSpace();
         StartSeq();
         Report(0, total);
@@ -507,6 +562,7 @@ public class FddLink
     // 実 FDD を DSK イメージに吸い出す
     public byte[] Read()
     {
+        EnsureRunning();
         StartSeq();
         var info = Info();
         int total = info[0];
@@ -537,6 +593,7 @@ public class FddLink
     // フォーマットの種類 (MSX のディスク ROM が持っている選択肢。例 "2 - Double sided, 9 sectors")
     public List<string> Choices()
     {
+        EnsureRunning();
         StartSeq();
         string r = Call("FORMAT 0", 20, 60);
         var m = Regex.Match(r, "^CHOICES ?(.*)$");
@@ -561,11 +618,77 @@ public class FddLink
     public int[] Format(int choice)
     {
         if (choice < 1 || choice > 9) throw new Exception("フォーマットの種類は 1〜9 です");
+        EnsureRunning();
         StartSeq();
         string r = Call("FORMAT " + choice, 20, 300);
         if (r != "DONE") throw Fail(r, 0);
         NextSeq();
         try { return Info(); }
         catch (Exception ex) { Say("フォーマットは終わりましたが、確かめのための読み込みに失敗しました: " + ex.Message); return null; }
+    }
+}
+
+// ---------------------------------------------------------------- ランチャー (MSX の AIRDESK.BAS) への依頼
+//  PC -> MSX: AIRDESK.REQ "AIRDESK <seq> RUN <ID>" (アプリを起動) / "AIRDESK <seq> HOLD <秒>" (しばらく依頼を見ない)
+//  MSX -> PC: AIRDESK.STS "AIRDESK <seq> OK / NOAPP / HOLD / COMMAND"
+//  ランチャーは約 1.5 秒ごとに AIRDESK.REQ を見る (起動したときに残っていた依頼は実行しない)。
+public class LauncherLink
+{
+    readonly EseramClient c;
+    public int PollMs = 500;
+
+    public LauncherLink(EseramClient client) { c = client; }
+
+    // 依頼を書いて返事を待つ。timeoutMs のうちに返事がなければ null
+    public string Ask(string request, int timeoutMs)
+    {
+        int seq = c.NextSeq("AIRDESK.REQ", "AIRDESK");
+        c.PutFile("AIRDESK.REQ", Encoding.ASCII.GetBytes("AIRDESK " + seq + " " + request + "\r\n"));
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            Thread.Sleep(PollMs);
+            var b = c.GetFile("AIRDESK.STS");
+            if (b == null) continue;
+            var m = Regex.Match(MsxText.Decode(b), "^AIRDESK " + seq + @" (\S+)");
+            if (m.Success) return m.Groups[1].Value;
+        }
+        return null;
+    }
+
+    // アプリを起動する。返事 (OK / NOAPP) か、ランチャーが答えなければ null。
+    //  ランチャーが起動した直後の依頼は「残っていた依頼」として捨てられることがあるので、何回か出し直す
+    public string Run(string id, int tries = 3)
+    {
+        for (int i = 0; i < tries; i++)
+        {
+            string r = Ask("RUN " + id, 4500);
+            if (r != null) return r;
+        }
+        return null;
+    }
+
+    // 大きなファイルを書き込む間、ランチャーに依頼を見に行かせない (読み込みと重なると ESERAMair が止まることがあるため)
+    public bool Hold(int seconds) { return Ask("HOLD " + Math.Max(1, Math.Min(300, seconds)), 4000) == "HOLD"; }
+
+    // MSX でアプリを起動する。FDD リンクが動いていたら終わらせてから。戻り値は利用者への説明
+    public static string Launch(EseramClient c, string id, Action<string> log)
+    {
+        var l = new LauncherLink(c);
+        string r = l.Run(id, 2);
+        if (r == null)
+        {
+            var f = new FddLink(c) { PollMs = 500, AutoStart = false };
+            if (f.Quit())
+            {
+                if (log != null) log("FDD リンクを終わらせて、ランチャーに戻しました");
+                Thread.Sleep(2000);
+                r = l.Run(id, 4);
+            }
+        }
+        if (r == null) throw new Exception("MSX のランチャーが応答しません。MSX をランチャーのメニュー画面にしてから、もう一度やってください (ほかのアプリが動いているときは、ESC などでランチャーに戻してください)");
+        if (r == "NOAPP") throw new Exception(id + " はランチャーにありません (MSX の AIRDESK.CAT が古いのかもしれません)");
+        if (r != "OK") throw new Exception("ランチャーが起動できませんでした (" + r + ")。ランチャーを入れ直してください");
+        return id + " を MSX で起動しました";
     }
 }

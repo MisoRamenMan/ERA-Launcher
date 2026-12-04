@@ -1,21 +1,21 @@
 ﻿<#
-  AirDesk (仮) — ESERAMair のアプリ棚と自動起動を PC から操作する
+  AirDesk (仮) — ESERAMair のランチャーと自動起動を PC から操作する
 
   使い方:
-    .\airdesk.ps1 install                 AUTOEXEC.BAS をアプリ棚にする (一度だけ)
+    .\airdesk.ps1 install                 AUTOEXEC.BAS をランチャーにする (一度だけ)
     .\airdesk.ps1 add apps\airframe.ini   アプリを登録・最新版を書き込む (何度でも。複数指定可)
     .\airdesk.ps1 auto AIRFRAME [-Wait 3] 電源 ON で自動起動するアプリ (off で自動起動しない)
-    .\airdesk.ps1 remove AIRFRAME         棚から外す (アプリのファイルは残す)
-    .\airdesk.ps1 list                    棚の中身を表示
+    .\airdesk.ps1 remove AIRFRAME         ランチャーから外す (アプリのファイルは残す)
+    .\airdesk.ps1 list                    ランチャーの中身を表示
     .\airdesk.ps1 fdd-write game.dsk      DSK イメージを MSX の実 FDD に書き込む
     .\airdesk.ps1 fdd-read  backup.dsk    MSX の実 FDD を DSK イメージに吸い出す
     .\airdesk.ps1 fdd-format [-Choice 2]  MSX の実 FDD をフォーマットする (-Choice なしなら 2DD を選ぶ)
-                                          (どれも MSX でアプリ棚の「FDD ﾘﾝｸ」を起動しておく)
+                                          (どれも MSX でランチャーの「FDD ﾘﾝｸ」を起動しておく)
 
   共通: -HostName (既定 eseram.local。環境変数 AIRDESK_HOST でも指定可) -Port (既定 8080)
 
   注意: MSX がディスクを読んでいる最中に書き込むと ESERAMair の Pico が止まることがある。
-        書き込むときは MSX をアプリ棚のメニュー画面か BASIC の Ok で止めておくこと。
+        書き込むときは MSX をランチャーのメニュー画面か BASIC の Ok で止めておくこと。
 #>
 param(
     [Parameter(Position = 0)][string]$Command = 'list',
@@ -95,7 +95,7 @@ function ConvertTo-MsxBasic([string]$Text, [string]$What) {
     ,([byte[]]($b + [byte]0x1A))
 }
 
-# ---- 棚 (AIRDESK.CAT) ----
+# ---- ランチャー (AIRDESK.CAT) ----
 #  1 行目 AIRDESK1 / 2 行目 自動起動するアプリの ID (空 = しない) / 3 行目 待ち秒数 / 4 行目から "ID,タイトル"
 function Read-Catalog {
     $b = Get-EseramFile $catName
@@ -117,7 +117,7 @@ function Write-Catalog($Cat) {
 }
 function Get-InstalledCatalog {
     $c = Read-Catalog
-    if ($null -eq $c) { throw "アプリ棚がまだありません。先に .\airdesk.ps1 install を実行してください" }
+    if ($null -eq $c) { throw "ランチャーがまだありません。先に .\airdesk.ps1 install を実行してください" }
     $c
 }
 
@@ -154,7 +154,7 @@ function Read-AppIni([string]$Path) {
     }
     [pscustomobject]@{ Id = $id; Title = $d['title']; Boot = $d['boot']; Files = $files; Ini = $full }
 }
-# 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらアプリ棚に戻る
+# 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
 function New-Launcher($App) {
     ConvertTo-MsxBasic "10 $($App.Boot)`n20 RUN `"AIRDESK.BAS`"" "$($App.Ini) の boot"
 }
@@ -163,14 +163,14 @@ function New-Launcher($App) {
 function Test-OurAutoexec([byte[]]$b) { $null -ne $b -and [Text.Encoding]::ASCII.GetString($b) -match 'AIRDESK' }
 function Get-AutoexecHint([byte[]]$b) {
     $t = [Text.Encoding]::ASCII.GetString($b)
-    if ($t -match 'AIRDECK\.BIN') { return 'AirDeck (apps\airdeck.ini で棚に登録できます)' }
-    if ($t -match 'AIRFRAME\.BIN') { return 'AirFrame (apps\airframe.ini で棚に登録できます)' }
-    if ($t -match 'KEYCHK\.BIN') { return 'KEYチェッカー (apps\keychk.ini で棚に登録できます)' }
+    if ($t -match 'AIRDECK\.BIN') { return 'AirDeck (apps\airdeck.ini でランチャーに登録できます)' }
+    if ($t -match 'AIRFRAME\.BIN') { return 'AirFrame (apps\airframe.ini でランチャーに登録できます)' }
+    if ($t -match 'KEYCHK\.BIN') { return 'KEYチェッカー (apps\keychk.ini でランチャーに登録できます)' }
     'ほかのプログラム'
 }
 function Read-SourceBasic([string]$Name) { [IO.File]::ReadAllText((Join-Path $root "src\$Name"), [Text.Encoding]::UTF8) }
 
-function Write-Caution { Write-Host "MSX はアプリ棚のメニュー画面か BASIC の Ok で止めておいてください (ディスク読み込み中に書き込むと ESERAMair が止まることがあります)。" -ForegroundColor Yellow }
+function Write-Caution { Write-Host "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください (ディスク読み込み中に書き込むと ESERAMair が止まることがあります)。" -ForegroundColor Yellow }
 
 # ---- FDD リンク (MSX 側は FDDLINK.BIN) ----
 #  PC -> MSX: DCPY.REQ "FDDLINK <seq> INFO | WRITE <k> <first> <count> <total> | READ <k> <first> <count> | FORMAT <n>"
@@ -201,7 +201,7 @@ function Invoke-FddLink([int]$Seq, [string]$Request, [int]$FirstTimeoutSec, [int
         $limit = if ($heard) { $TimeoutSec } else { $FirstTimeoutSec }
         if ($sw.Elapsed.TotalSeconds -gt $limit) {
             if ($heard) { throw "MSX から返事がありません ($limit 秒)。MSX の画面を確かめてください" }
-            throw "MSX が応答しません。MSX でアプリ棚の「FDD ﾘﾝｸ」を起動してから、もう一度実行してください"
+            throw "MSX が応答しません。MSX でランチャーの「FDD ﾘﾝｸ」を起動してから、もう一度実行してください"
         }
     }
 }
@@ -341,7 +341,7 @@ switch ($Command.ToLower()) {
         Send-EseramFile 'AIRDESK.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRDESK.BAS') 'src\AIRDESK.BAS')
         Send-EseramFile 'AUTOEXEC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AUTOEXEC.BAS') 'src\AUTOEXEC.BAS')
         if ($null -eq (Read-Catalog)) { Write-Catalog ([pscustomobject]@{ Auto = ''; Wait = 3; Apps = @() }) }
-        Write-Host 'アプリ棚を入れました。次は .\airdesk.ps1 add apps\*.ini でアプリを登録してください。' -ForegroundColor Green
+        Write-Host 'ランチャーを入れました。次は .\airdesk.ps1 add apps\*.ini でアプリを登録してください。' -ForegroundColor Green
     }
     { $_ -in 'add', 'push' } {
         if (-not $Items) { throw '登録するアプリの .ini を指定してください (例: .\airdesk.ps1 add apps\airframe.ini)' }
@@ -362,7 +362,7 @@ switch ($Command.ToLower()) {
             if ($e) { $e.Title = $a.Title } else { [void]$cat.Apps.Add([pscustomobject]@{ Id = $a.Id; Title = $a.Title }) }
         }
         Write-Catalog $cat
-        Write-Host '登録しました。MSX のアプリ棚を開き直すと一覧に出ます。' -ForegroundColor Green
+        Write-Host '登録しました。MSX のランチャーを開き直すと一覧に出ます。' -ForegroundColor Green
     }
     'remove' {
         if (-not $Items) { throw '外すアプリの ID を指定してください' }
@@ -370,11 +370,11 @@ switch ($Command.ToLower()) {
         foreach ($id in $Items) {
             $id = $id.ToUpper()
             $e = $cat.Apps | Where-Object { $_.Id -eq $id }
-            if (-not $e) { throw "$id は棚にありません" }
+            if (-not $e) { throw "$id はランチャーにありません" }
             $cat.Apps.Remove($e)
             if ($cat.Auto -eq $id) { $cat.Auto = '' }
             Remove-EseramFile "$id.APP"
-            Write-Host "$id を棚から外しました (アプリのファイルは残しています)。"
+            Write-Host "$id をランチャーから外しました (アプリのファイルは残しています)。"
         }
         Write-Catalog $cat
     }
@@ -383,19 +383,19 @@ switch ($Command.ToLower()) {
         if ($Items) {
             $id = $Items[0].ToUpper()
             if ($id -eq 'OFF') { $cat.Auto = '' }
-            elseif (-not ($cat.Apps | Where-Object { $_.Id -eq $id })) { throw "$id は棚にありません (.\airdesk.ps1 list で確かめてください)" }
+            elseif (-not ($cat.Apps | Where-Object { $_.Id -eq $id })) { throw "$id はランチャーにありません (.\airdesk.ps1 list で確かめてください)" }
             else { $cat.Auto = $id }
         }
         if ($Wait -ge 0) { if ($Wait -gt 30) { throw '-Wait は 0〜30 秒にしてください' }; $cat.Wait = $Wait }
         Write-Catalog $cat
-        if ($cat.Auto) { Write-Host "電源 ON の $($cat.Wait) 秒後に $($cat.Auto) を自動起動します (その間に何かキーを押すとアプリ棚)。" }
-        else { Write-Host '自動起動しません (電源 ON でアプリ棚が開きます)。' }
+        if ($cat.Auto) { Write-Host "電源 ON の $($cat.Wait) 秒後に $($cat.Auto) を自動起動します (その間に何かキーを押すとランチャー)。" }
+        else { Write-Host '自動起動しません (電源 ON でランチャーが開きます)。' }
     }
     'list' {
         $cat = Get-InstalledCatalog
         $ae = Get-EseramFile 'AUTOEXEC.BAS'
         if (-not (Test-OurAutoexec $ae)) {
-            Write-Warning "AUTOEXEC.BAS がアプリ棚ではありません (ほかのアプリのセットアップで書き換えられたようです)。.\airdesk.ps1 install で戻せます"
+            Write-Warning "AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。.\airdesk.ps1 install で戻せます"
         }
         Write-Host ("自動起動: " + $(if ($cat.Auto) { "$($cat.Auto) ($($cat.Wait) 秒後)" } else { 'しない' }))
         if ($cat.Apps.Count -eq 0) { Write-Host '(アプリは登録されていません)' }

@@ -1,4 +1,4 @@
-// MSX AirDesk - Windows アプリ (ESERAMair のアプリ棚と、DSK イメージ <-> 実 FDD)
+// MSX AirDesk - Windows アプリ (ESERAMair のランチャーと、DSK イメージ <-> 実 FDD)
 //  中身は AirDeskCore.cs (airdesk.ps1 と同じ動き)。
 using System;
 using System.Collections.Generic;
@@ -31,7 +31,7 @@ public class MainForm : Form
     readonly List<Control> actionControls = new List<Control>();
     readonly List<ToolStripItem> actionItems = new List<ToolStripItem>();
     bool busy;
-    Catalog shelf;                  // 最後に読んだ棚 (null = まだない / 読めていない)
+    Catalog shelf;                  // 最後に読んだランチャー (null = まだない / 読めていない)
 
     static readonly Color Accent = Color.FromArgb(0, 90, 170);
 
@@ -41,8 +41,8 @@ public class MainForm : Form
         LoadSettings();
         Text = AppName + " " + AppVersion;
         Font = new Font("Yu Gothic UI", 9f);
-        ClientSize = new Size(900, 640);
-        MinimumSize = new Size(760, 520);
+        ClientSize = new Size(900, 720);
+        MinimumSize = new Size(760, 640);
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         BuildUi();
         string host;
@@ -57,7 +57,7 @@ public class MainForm : Form
         hostBox = new TextBox { Width = 160 };
         // AutoSize のままだと文字が空のとき幅がほぼ 0 になり、入力できなくなる
         var hostHost = new ToolStripControlHost(hostBox) { AutoSize = false, Width = 160 };
-        var checkBtn = new ToolStripButton("接続確認") { ToolTipText = "ESERAMair につないで、棚を読み直す (F5)" };
+        var checkBtn = new ToolStripButton("接続確認") { ToolTipText = "ESERAMair につないで、ランチャーを読み直す (F5)" };
         checkBtn.Click += (s, e) => RefreshShelf();
         freeLabel = new ToolStripLabel("") { ForeColor = Color.DimGray };
         var helpBtn = new ToolStripButton("？") { Alignment = ToolStripItemAlignment.Right, ToolTipText = "使い方" };
@@ -74,7 +74,7 @@ public class MainForm : Form
         tabs.TabPages.Add(BuildFddTab());
 
         // 下: 進み具合と記録
-        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 170, Padding = new Padding(8, 4, 8, 6) };
+        var bottom = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(8, 4, 8, 6) };
         progress = new ProgressBar { Dock = DockStyle.Top, Height = 16 };
         logBox = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.FromArgb(250, 250, 252), Font = new Font("BIZ UDGothic", 9f) };
         bottom.Controls.Add(logBox);
@@ -102,11 +102,11 @@ public class MainForm : Form
 
     TabPage BuildShelfTab()
     {
-        var page = new TabPage("アプリ棚") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+        var page = new TabPage("ランチャー") { Padding = new Padding(8), UseVisualStyleBackColor = true };
         shelfList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, AllowDrop = true };
         shelfList.Columns.Add("自動", 44, HorizontalAlignment.Center);
         shelfList.Columns.Add("ID", 90);
-        shelfList.Columns.Add("タイトル (MSX の棚に出る名前)", 230);
+        shelfList.Columns.Add("タイトル (MSX のランチャーに出る名前)", 230);
         shelfList.Columns.Add("アプリ定義", 260);
         shelfList.DragEnter += (s, e) => { if (DroppedFiles(e.Data, ".ini").Length > 0) e.Effect = DragDropEffects.Copy; };
         shelfList.DragDrop += (s, e) => AddApps(DroppedFiles(e.Data, ".ini"));
@@ -115,9 +115,12 @@ public class MainForm : Form
         actionControls.Add(shelfList);
 
         var side = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 214, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 0, 0, 0), AutoScroll = true };
+        var launch = MakeButton("▶ MSX で起動", (s, e) => LaunchSelected(), 190, 36);
+        launch.Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold); launch.ForeColor = Accent; launch.Margin = new Padding(0, 0, 0, 12);
+        side.Controls.Add(launch);
         side.Controls.Add(MakeButton("アプリを追加…", (s, e) => AddAppsDialog()));
         side.Controls.Add(MakeButton("最新版を書き込む", (s, e) => PushSelected()));
-        side.Controls.Add(MakeButton("棚から外す", (s, e) => RemoveSelected()));
+        side.Controls.Add(MakeButton("ランチャーから外す", (s, e) => RemoveSelected()));
         side.Controls.Add(MakeHeading("電源 ON での自動起動"));
         side.Controls.Add(MakeButton("選んだアプリを自動起動", (s, e) => SetAuto(true)));
         side.Controls.Add(MakeButton("自動起動しない", (s, e) => SetAuto(false)));
@@ -129,11 +132,11 @@ public class MainForm : Form
         side.Controls.Add(waitRow);
         actionControls.Add(waitBox);
         side.Controls.Add(MakeHeading("はじめに 1 回だけ"));
-        side.Controls.Add(MakeButton("アプリ棚を入れる…", (s, e) => Install()));
+        side.Controls.Add(MakeButton("ランチャーを入れる…", (s, e) => Install()));
 
         shelfNote = new Label { Dock = DockStyle.Top, Height = 44, ForeColor = Color.FromArgb(90, 90, 100), Padding = new Padding(0, 0, 0, 6),
-            Text = "アプリ定義 (apps\\*.ini) をここにドラッグ＆ドロップすると、棚に登録してファイルを書き込みます。ダブルクリックで最新版を書き込みます。\n" +
-                   "書き込む前に、MSX はアプリ棚のメニュー画面か BASIC の Ok で止めておいてください。" };
+            Text = "アプリ定義 (apps\\*.ini) をここにドラッグ＆ドロップすると、ランチャーに登録してファイルを書き込みます。ダブルクリックで最新版を書き込みます。\n" +
+                   "「▶ MSX で起動」は、MSX がランチャーのメニュー画面にいるときに使えます。" };
         page.Controls.Add(shelfList);
         page.Controls.Add(side);
         page.Controls.Add(shelfNote);
@@ -147,7 +150,7 @@ public class MainForm : Form
         page.DragDrop += (s, e) => { var f = DroppedFiles(e.Data, ".dsk"); if (f.Length == 1) WriteDsk(f[0]); };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
         flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(620, 0), Margin = new Padding(0, 0, 0, 12), ForeColor = Color.FromArgb(60, 60, 70),
-            Text = "MSX でアプリ棚の「FDD ﾘﾝｸ」を起動しておいてから使います。FDD は自動で見つけます (ドライブ文字は気にしなくて大丈夫です)。\n" +
+            Text = "MSX がランチャーのメニュー画面にいれば、PC から「FDD ﾘﾝｸ」を起動してから始めます。FDD は自動で見つけます (ドライブ文字は気にしなくて大丈夫です)。\n" +
                    "書き込みとフォーマットは、MSX の画面で確認 (RET) してから始まります。MSX で ESC を押すと中止できます。" });
         var big = new Font("Yu Gothic UI", 11f, FontStyle.Bold);
         Button w = MakeButton("DSK → FDD   書き込む…", (s, e) => WriteDskDialog(), 320, 52); w.Font = big; w.ForeColor = Accent;
@@ -159,7 +162,11 @@ public class MainForm : Form
         flow.Controls.Add(new Label { Text = "720KB / 360KB の FDD を DSK イメージに保存します。", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 14) });
         flow.Controls.Add(f2);
         flow.Controls.Add(new Label { Text = "MSX のディスク ROM が持っている形式 (2DD など) でフォーマットします。1 分ほどかかります。", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 20) });
-        flow.Controls.Add(MakeButton("FDD リンクを棚に入れる / 更新する", (s, e) => AddApps(null, true), 320, 30));
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        row.Controls.Add(MakeButton("FDD リンクを終わらせる", (s, e) => QuitFddLink(), 156, 30));
+        row.Controls.Add(new Label { Width = 8 });
+        row.Controls.Add(MakeButton("FDD リンクをランチャーに入れる", (s, e) => AddApps(null, true), 156 + 40, 30));
+        flow.Controls.Add(row);
         page.Controls.Add(flow);
         return page;
     }
@@ -229,7 +236,7 @@ public class MainForm : Form
     }
     static string ResourceText(string name) { return Encoding.UTF8.GetString(Resource(name)); }
 
-    // ---------------------------------------------------------------- アプリ棚
+    // ---------------------------------------------------------------- ランチャー
     async void RefreshShelf(bool quiet = false)
     {
         Catalog cat = null; bool ours = false; long free = 0;
@@ -245,9 +252,9 @@ public class MainForm : Form
         if (!ok) { freeLabel.Text = ""; return; }
         freeLabel.Text = string.Format("空き {0}KB", free / 1024);
         ShowShelf(cat, missing);
-        if (cat == null) SetStatus("ESERAMair につながりました。アプリ棚がまだありません。「アプリ棚を入れる…」から始めてください", true);
-        else if (!ours) SetStatus("AUTOEXEC.BAS がアプリ棚ではありません (ほかのアプリのセットアップで書き換えられたようです)。「アプリ棚を入れる…」で戻せます", true);
-        else SetStatus(string.Format("ESERAMair につながりました。棚に {0} 個のアプリがあります", cat.Apps.Count));
+        if (cat == null) SetStatus("ESERAMair につながりました。ランチャーがまだありません。「ランチャーを入れる…」から始めてください", true);
+        else if (!ours) SetStatus("AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。「ランチャーを入れる…」で戻せます", true);
+        else SetStatus(string.Format("ESERAMair につながりました。ランチャーに {0} 個のアプリがあります", cat.Apps.Count));
     }
 
     void ShowShelf(Catalog cat, HashSet<string> missing)
@@ -307,7 +314,7 @@ public class MainForm : Form
         }
     }
 
-    // .ini のアプリ (と、builtin なら内蔵の FDD リンク) を棚に登録して書き込む
+    // .ini のアプリ (と、builtin なら内蔵の FDD リンク) をランチャーに登録して書き込む
     async void AddApps(string[] inis, bool fddLink = false)
     {
         var apps = new List<AppDef>();
@@ -318,11 +325,11 @@ public class MainForm : Form
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
         if (apps.Count == 0) return;
-        Log("棚に登録: " + string.Join(", ", apps.Select(a => a.Id)));
+        Log("ランチャーに登録: " + string.Join(", ", apps.Select(a => a.Id)));
         if (await RunOp("書き込み", c => new Shelf(c).Add(apps, Log)))
         {
             foreach (var a in apps) if (a.Ini != null && File.Exists(a.Ini)) settings["ini." + a.Id] = a.Ini;
-            Log("登録しました。MSX のアプリ棚を開き直すと一覧に出ます。");
+            Log("登録しました。MSX のランチャーを開き直すと一覧に出ます。");
             RefreshShelf();
         }
     }
@@ -350,15 +357,37 @@ public class MainForm : Form
         AddApps(inis.ToArray(), fdd);
     }
 
+    async void LaunchSelected()
+    {
+        var ids = SelectedIds();
+        if (ids.Count != 1) { SetStatus("MSX で起動するアプリを一覧で 1 つ選んでください"); return; }
+        string id = ids[0], msg = null;
+        Log(id + " を MSX で起動します");
+        if (await RunOp("MSX で起動", c => msg = LauncherLink.Launch(c, id, Log)))
+        {
+            Log(msg); SetStatus(msg);
+        }
+    }
+
+    async void QuitFddLink()
+    {
+        bool quit = false;
+        if (await RunOp("FDD リンクを終わらせる", c => quit = new FddLink(c) { PollMs = 500, AutoStart = false }.Quit()))
+        {
+            string s = quit ? "FDD リンクを終わらせました (MSX はランチャーに戻ります)" : "FDD リンクは動いていませんでした";
+            Log(s); SetStatus(s);
+        }
+    }
+
     async void RemoveSelected()
     {
         var ids = SelectedIds();
         if (ids.Count == 0) { SetStatus("外すアプリを一覧で選んでください"); return; }
-        if (MessageBox.Show(this, string.Join(", ", ids) + " を棚から外します (アプリのファイルは ESERAMair に残します)。よろしいですか？", AppName,
+        if (MessageBox.Show(this, string.Join(", ", ids) + " をランチャーから外します (アプリのファイルは ESERAMair に残します)。よろしいですか？", AppName,
             MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        if (await RunOp("棚から外す", c => { var sh = new Shelf(c); foreach (var id in ids) sh.Remove(id); }))
+        if (await RunOp("ランチャーから外す", c => { var sh = new Shelf(c); foreach (var id in ids) sh.Remove(id); }))
         {
-            Log("棚から外しました: " + string.Join(", ", ids));
+            Log("ランチャーから外しました: " + string.Join(", ", ids));
             RefreshShelf();
         }
     }
@@ -375,7 +404,7 @@ public class MainForm : Form
         int wait = (int)waitBox.Value;
         if (await RunOp("自動起動の設定", c => new Shelf(c).SetAuto(id, wait)))
         {
-            Log(id.Length > 0 ? string.Format("電源 ON の {0} 秒後に {1} を自動起動します (その間に何かキーを押すとアプリ棚)。", wait, id) : "自動起動しません (電源 ON でアプリ棚が開きます)。");
+            Log(id.Length > 0 ? string.Format("電源 ON の {0} 秒後に {1} を自動起動します (その間に何かキーを押すとランチャー)。", wait, id) : "自動起動しません (電源 ON でランチャーが開きます)。");
             RefreshShelf();
         }
     }
@@ -383,13 +412,13 @@ public class MainForm : Form
     async void Install()
     {
         if (MessageBox.Show(this,
-            "ESERAMair の AUTOEXEC.BAS をアプリ棚にします。\n\n" +
-            "  AUTOEXEC.BAS … 電源 ON で自動起動の確認をして、アプリか棚を開く\n" +
-            "  AIRDESK.BAS … アプリ棚のメニュー\n" +
-            "  AIRDESK.CAT … 棚の中身 (もうあればそのまま)\n" +
-            "  FDD リンク … 棚に登録します\n\n" +
+            "ESERAMair の AUTOEXEC.BAS をランチャーにします。\n\n" +
+            "  AUTOEXEC.BAS … 電源 ON で自動起動の確認をして、アプリかランチャーを開く\n" +
+            "  AIRDESK.BAS … ランチャーのメニュー\n" +
+            "  AIRDESK.CAT … ランチャーの中身 (もうあればそのまま)\n" +
+            "  FDD リンク … ランチャーに登録します\n\n" +
             "今の AUTOEXEC.BAS がほかのアプリのものなら、AUTOEXEC.BAK として残します。\n" +
-            "MSX はアプリ棚のメニュー画面か BASIC の Ok で止めておいてください。\n\n入れますか？",
+            "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\n入れますか？",
             AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         string conflict = null;
         if (!await RunOp("確認", c => conflict = new Shelf(c).BackupConflict())) return;
@@ -403,7 +432,7 @@ public class MainForm : Form
         string airdesk = ResourceText("AIRDESK.BAS"), autoexec = ResourceText("AUTOEXEC.BAS");
         var fdd = AppDef.FddLink(Resource("FDDLINK.BIN"));
         string msg = null;
-        if (await RunOp("アプリ棚を入れる", c =>
+        if (await RunOp("ランチャーを入れる", c =>
         {
             var sh = new Shelf(c);
             msg = sh.Install(airdesk, autoexec, force);
@@ -412,7 +441,7 @@ public class MainForm : Form
         {
             Log(msg);
             RefreshShelf();
-            MessageBox.Show(this, msg + "\n\nMSX を再起動するとアプリ棚が開きます。\nアプリは「アプリを追加…」か、.ini のドラッグ＆ドロップで登録できます。", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, msg + "\n\nMSX を再起動するとランチャーが開きます。\nアプリは「アプリを追加…」か、.ini のドラッグ＆ドロップで登録できます。", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 
@@ -421,6 +450,7 @@ public class MainForm : Form
     {
         return new FddLink(c)
         {
+            PollMs = 1000,
             Log = Log,
             Progress = SetProgress,
             Confirm = () => BeginInvoke((Action)(() =>
@@ -450,7 +480,7 @@ public class MainForm : Form
         try { dsk = File.ReadAllBytes(path); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
         settings["dskDir"] = Path.GetDirectoryName(path);
-        if (MessageBox.Show(this, string.Format("{0} ({1}KB) を MSX の FDD に書き込みます。\nFDD の中身は消えます。\n\nMSX でアプリ棚の「FDD ﾘﾝｸ」を起動してありますか？", Path.GetFileName(path), dsk.Length / 1024),
+        if (MessageBox.Show(this, string.Format("{0} ({1}KB) を MSX の FDD に書き込みます。\nFDD の中身は消えます。\n\nよろしいですか？", Path.GetFileName(path), dsk.Length / 1024),
             AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         Log(string.Format("{0}: {1} セクタ ({2}KB) を FDD に書き込みます", Path.GetFileName(path), dsk.Length / 512, dsk.Length / 1024));
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -538,13 +568,14 @@ public class MainForm : Form
     {
         MessageBox.Show(this,
             AppName + " " + AppVersion + "\n\n" +
-            "【アプリ棚】\n" +
-            "1. 「アプリ棚を入れる…」で ESERAMair の AUTOEXEC.BAS をアプリ棚にします (最初の 1 回だけ)\n" +
-            "2. アプリ定義 (.ini) をドラッグ＆ドロップして棚に登録します。ビルドし直したらダブルクリックで最新版に\n" +
-            "3. MSX の電源を入れると棚が開きます。自動起動するアプリと待ち時間も選べます\n\n" +
+            "【ランチャー】\n" +
+            "1. 「ランチャーを入れる…」で ESERAMair の AUTOEXEC.BAS をランチャーにします (最初の 1 回だけ)\n" +
+            "2. アプリ定義 (.ini) をドラッグ＆ドロップしてランチャーに登録します。ビルドし直したらダブルクリックで最新版に\n" +
+            "3. MSX の電源を入れるとランチャーが開きます。自動起動するアプリと待ち時間も選べます\n" +
+            "4. MSX がランチャーのメニュー画面にいれば、「▶ MSX で起動」で PC からアプリを起動できます\n\n" +
             "【FDD】\n" +
-            "MSX で棚の「FDD ﾘﾝｸ」を起動しておくと、DSK イメージの書き込み・吸い出しと、FDD のフォーマットができます。\n\n" +
-            "書き込むときは、MSX をアプリ棚のメニュー画面か BASIC の Ok で止めておいてください (ディスクを読んでいる最中に書き込むと ESERAMair が止まることがあります)。",
+            "DSK イメージの書き込み・吸い出しと、FDD のフォーマットができます。MSX がランチャーのメニュー画面にいれば、PC から「FDD ﾘﾝｸ」を起動します。\n\n" +
+            "書き込むときは、MSX をランチャーのメニュー画面か BASIC の Ok で止めておいてください (ディスクを読んでいる最中に書き込むと ESERAMair が止まることがあります)。",
             AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
@@ -581,7 +612,7 @@ public class MainForm : Form
         catch { }
     }
 
-    // --snapshot <出力.png>: 棚を読んでから画面を PNG に描いて終了する (動作確認用)。--tab 1 で FDD タブ
+    // --snapshot <出力.png>: ランチャーを読んでから画面を PNG に描いて終了する (動作確認用)。--tab 1 で FDD タブ
     public void Snapshot(string outPng, int tab)
     {
         Shown += async (s, e) =>

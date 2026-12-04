@@ -12,7 +12,7 @@
 130 LOCATE 2,7:PRINT "AirDesk"
 140 LOCATE 2,9:PRINT LEFT$(T$,36)
 150 LOCATE 2,10:PRINT "ｦ ｼﾞﾄﾞｳｷﾄﾞｳｼﾏｽ"
-160 LOCATE 2,15:PRINT "ﾅﾆｶ ｷｰｦ ｵｽﾄ ﾒﾆｭｰﾆ ｲｷﾏｽ"
+160 LOCATE 2,15:PRINT "ﾅﾆｶ ｷｰｦ ｵｽﾄ ﾗﾝﾁｬｰﾆ ｲｷﾏｽ"
 170 TIME=0
 180 R=W-TIME\60:LOCATE 2,12:PRINT "ｱﾄ";R;"ﾋﾞｮｳ ";
 190 IF INKEY$<>"" OR STRIG(1) OR STRIG(2) THEN RUN "AIRDESK.BAS"
