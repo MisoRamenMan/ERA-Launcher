@@ -1,6 +1,6 @@
 10 ' AirDesk menu  (UTF-8 source. airdesk.ps1 converts it to MSX code)
-15 ' string space for the list and PC requests; memory top back to the Disk BASIC limit (an app may have lowered it with CLEAR)
-16 CLEAR 1000,PEEK(&HF349)+PEEK(&HF34A)*256
+15 ' string space for the list and PC requests (the memory top is restored by <ID>.APP line 20 when coming back from an app)
+16 CLEAR 1000
 20 SCREEN 0:WIDTH 40:COLOR 15,4,4:KEY OFF:DEFINT A-Z:CLS
 30 MX=60:VR=18:DIM I$(MX),T$(MX)
 40 ON ERROR GOTO 900
