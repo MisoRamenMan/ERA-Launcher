@@ -253,7 +253,20 @@ public class AppDef
     }
 
     // 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
-    public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n20 RUN \"AIRDESK.BAS\"", Id + " の boot"); }
+    public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n" + ReturnLine, Id + " の boot"); }
+
+    // アプリから戻るときの行: アプリが CLEAR で下げたメモリの上限を Disk BASIC の上限 (HIMSAV) に戻してからランチャーを読む
+    //  (戻さないと、大きくなったランチャーが入らず Out of memory になる)
+    public const string ReturnLine = "20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN \"AIRDESK.BAS\"";
+
+    // ほかのアプリ (AirFrame など) が書いた起動ファイルの「20 RUN "AIRDESK.BAS"」を ReturnLine に直す。直さなくてよければ null
+    public static byte[] FixLauncher(byte[] app)
+    {
+        string t = Encoding.GetEncoding(932).GetString(app);
+        var re = new Regex("(?m)^20 RUN ?\"AIRDESK\\.BAS\"(?=\\r?$)");
+        if (!re.IsMatch(t)) return null;
+        return Encoding.GetEncoding(932).GetBytes(re.Replace(t, ReturnLine));
+    }
 
     // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)
     public static AppDef FddLink(byte[] bin)
@@ -325,7 +338,16 @@ public class Shelf
         }
         c.PutFile("AIRDESK.BAS", MsxText.Basic(airdeskBas, "AIRDESK.BAS"));
         c.PutFile("AUTOEXEC.BAS", MsxText.Basic(autoexecBas, "AUTOEXEC.BAS"));
-        if (Read() == null) Write(new Catalog());
+        var cat = Read();
+        if (cat == null) Write(new Catalog());
+        else
+            // 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
+            foreach (var a in cat.Apps)
+            {
+                var b = c.GetFile(a.Id + ".APP");
+                var fixedApp = b == null ? null : AppDef.FixLauncher(b);
+                if (fixedApp != null) c.PutFile(a.Id + ".APP", fixedApp);
+            }
         return msg;
     }
 

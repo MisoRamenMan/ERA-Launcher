@@ -155,8 +155,10 @@ function Read-AppIni([string]$Path) {
     [pscustomobject]@{ Id = $id; Title = $d['title']; Boot = $d['boot']; Files = $files; Ini = $full }
 }
 # 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
+#  戻るときは、アプリが CLEAR で下げたメモリの上限を Disk BASIC の上限 (HIMSAV) に戻してからランチャーを読む
+$returnLine = '20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN "AIRDESK.BAS"'
 function New-Launcher($App) {
-    ConvertTo-MsxBasic "10 $($App.Boot)`n20 RUN `"AIRDESK.BAS`"" "$($App.Ini) の boot"
+    ConvertTo-MsxBasic "10 $($App.Boot)`n$returnLine" "$($App.Ini) の boot"
 }
 
 # ---- AUTOEXEC.BAS ----
@@ -340,7 +342,18 @@ switch ($Command.ToLower()) {
         }
         Send-EseramFile 'AIRDESK.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRDESK.BAS') 'src\AIRDESK.BAS')
         Send-EseramFile 'AUTOEXEC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AUTOEXEC.BAS') 'src\AUTOEXEC.BAS')
-        if ($null -eq (Read-Catalog)) { Write-Catalog ([pscustomobject]@{ Auto = ''; Wait = 3; Apps = @() }) }
+        $cat = Read-Catalog
+        if ($null -eq $cat) { Write-Catalog ([pscustomobject]@{ Auto = ''; Wait = 3; Apps = @() }) }
+        else {
+            # 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
+            foreach ($a in $cat.Apps) {
+                $b = Get-EseramFile "$($a.Id).APP"
+                if ($null -eq $b) { continue }
+                $t = $sjis.GetString($b)
+                $n = [regex]::Replace($t, '(?m)^20 RUN ?"AIRDESK\.BAS"(?=\r?$)', $returnLine)
+                if ($n -ne $t) { Send-EseramFile "$($a.Id).APP" $sjis.GetBytes($n) -Quiet }
+            }
+        }
         Write-Host 'ランチャーを入れました。次は .\airdesk.ps1 add apps\*.ini でアプリを登録してください。' -ForegroundColor Green
     }
     { $_ -in 'add', 'push' } {
