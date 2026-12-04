@@ -1,0 +1,117 @@
+﻿# AirDesk のテスト: BASIC の簡易チェックと、モックの ESERAMair を相手にした airdesk.ps1 の動作確認
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$fail = 0
+function Check([bool]$ok, [string]$what) {
+    if ($ok) { Write-Host "  ok   $what" } else { Write-Host "  FAIL $what" -ForegroundColor Red; $script:fail++ }
+}
+
+Write-Host '[BASIC の簡易チェック]'
+foreach ($name in 'AIRDESK.BAS', 'AUTOEXEC.BAS') {
+    $lines = [IO.File]::ReadAllLines((Join-Path $root "src\$name"), [Text.Encoding]::UTF8) | Where-Object { $_.Trim() }
+    $nums = @(); $prev = -1; $okOrder = $true; $okLen = $true
+    foreach ($l in $lines) {
+        if ($l -notmatch '^(\d+) ') { $okOrder = $false; continue }
+        $n = [int]$Matches[1]; if ($n -le $prev) { $okOrder = $false }; $prev = $n; $nums += $n
+        if ([Text.Encoding]::GetEncoding(932).GetByteCount($l) -gt 250) { $okLen = $false }
+    }
+    Check $okOrder "$name 行番号が昇順"
+    Check $okLen "$name 行の長さ"
+    $missing = @()
+    foreach ($l in $lines) {
+        $code = ($l -replace '"[^"]*"', '""') -replace "^\d+ '.*", ''
+        foreach ($m in [regex]::Matches($code, '(?:GOTO|GOSUB|RESUME|THEN|ELSE)\s+(\d+)')) {
+            if ([int]$m.Groups[1].Value -ne 0 -and [int]$m.Groups[1].Value -notin $nums) { $missing += $m.Groups[1].Value }
+        }
+    }
+    Check ($missing.Count -eq 0) "$name 飛び先の行がある $($missing -join ',')"
+    $fw = @($lines | Where-Object { [Text.Encoding]::GetEncoding(932).GetByteCount($_) -ne $_.Length })
+    Check ($fw.Count -eq 0) "$name 全角文字がない"
+}
+
+Write-Host '[airdesk.ps1 とモックの ESERAMair]'
+$port = 18181
+$mock = Start-Job -ScriptBlock { param($p, $s) & $s -Port $p } -ArgumentList $port, (Join-Path $PSScriptRoot 'mock-eseram.ps1')
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("airdesk-test-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory $tmp | Out-Null
+try {
+    $up = $false
+    for ($i = 0; $i -lt 50 -and -not $up; $i++) {
+        try { $null = Invoke-WebRequest "http://localhost:$port/fat/status" -UseBasicParsing -TimeoutSec 2; $up = $true } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if (-not $up) { throw 'モックが起動しません' }
+    function Put([string]$n, [byte[]]$b) { $null = Invoke-WebRequest "http://localhost:$port/fat/files/$n" -Method Post -Body $b -UseBasicParsing }
+    function Dump { (Invoke-WebRequest "http://localhost:$port/__dump" -UseBasicParsing).Content | ConvertFrom-Json }
+    function FileBytes($d, $n) { $v = $d.files.$n; if ($v) { ,[Convert]::FromBase64String($v) } else { $null } }
+    function Text($d, $n) { $b = FileBytes $d $n; if ($b) { [Text.Encoding]::GetEncoding(932).GetString($b) } else { $null } }
+    $ad = Join-Path $root 'airdesk.ps1'
+    function AD { try { & $ad @args -HostName localhost -Port $port *>&1 | Out-String } catch { $_.Exception.Message } }
+
+    # 利用者 (ほかのアプリ) の AUTOEXEC.BAS がある状態から始める
+    Put 'AUTOEXEC.BAS' ([Text.Encoding]::ASCII.GetBytes("10 CLEAR 200,&HA000`r`n20 BLOAD `"AIRFRAME.BIN`"`r`n"))
+    $out = AD install
+    $d = Dump
+    Check ((Text $d 'AUTOEXEC.BAK') -match 'AIRFRAME') 'install: 元の AUTOEXEC.BAS を BAK に残す'
+    Check ((Text $d 'AUTOEXEC.BAS') -match 'RUN "AIRDESK.BAS"') 'install: AUTOEXEC.BAS がアプリ棚'
+    $ab = FileBytes $d 'AIRDESK.BAS'
+    Check ($ab[-1] -eq 0x1A -and $ab[-2] -eq 10 -and $ab[-3] -eq 13) 'install: AIRDESK.BAS は CRLF + 1Ah'
+    Check ([Array]::IndexOf($ab, [byte]0xB1) -ge 0) 'install: 半角カナが 1 バイトの MSX コード'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`n") 'install: 空の棚 (待ち 3 秒)'
+
+    # 2 回目の install は BAK を作り直さない
+    $out = AD install
+    Check ((Text (Dump) 'AUTOEXEC.BAK') -match 'AIRFRAME') 'install 2 回目: BAK はそのまま'
+
+    # テスト用のアプリ
+    New-Item -ItemType Directory (Join-Path $tmp 'proj\build') | Out-Null
+    [IO.File]::WriteAllBytes((Join-Path $tmp 'proj\build\TEST.BIN'), [byte[]](1..100))
+    $ini = Join-Path $tmp 'test.ini'
+    [IO.File]::WriteAllText($ini, "; test`r`nid=test1`r`ntitle=ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`ndir=proj`r`nfiles=build\TEST.BIN`r`nboot=CLEAR 200,&HA000:BLOAD`"TEST.BIN`",R`r`n", (New-Object Text.UTF8Encoding($false)))
+    $ini2 = Join-Path $tmp 'test2.ini'
+    [IO.File]::WriteAllText($ini2, "id=TEST2`r`ntitle=Second`r`nboot=PRINT `"HI`"`r`n", (New-Object Text.UTF8Encoding($false)))
+    $out = AD add $ini $ini2
+    $d = Dump
+    Check ((FileBytes $d 'TEST.BIN').Length -eq 100) 'add: アプリのファイルを書き込む'
+    Check ((Text $d 'TEST1.APP') -eq "10 CLEAR 200,&HA000:BLOAD`"TEST.BIN`",R`r`n20 RUN `"AIRDESK.BAS`"`r`n" + [char]0x1A) 'add: 起動ファイル (戻ると棚に戻る)'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: 棚に 2 つ並ぶ'
+
+    # もう一度 add しても重複しない (最新版の書き直し)
+    [IO.File]::WriteAllBytes((Join-Path $tmp 'proj\build\TEST.BIN'), [byte[]](1..120))
+    $out = AD push $ini
+    $d = Dump
+    Check ((FileBytes $d 'TEST.BIN').Length -eq 120) 'push: 最新版で上書き'
+    Check (([regex]::Matches((Text $d 'AIRDESK.CAT'), 'TEST1,')).Count -eq 1) 'push: 棚で重複しない'
+
+    $out = AD auto test2 -Wait 5
+    Check ((Text (Dump) 'AIRDESK.CAT') -match "^AIRDESK1`r`nTEST2`r`n5`r`n") 'auto: 自動起動と待ち秒数'
+    $out = AD auto NOPE
+    Check ($out -match 'ありません') 'auto: 棚にない ID はエラー'
+    $out = AD list
+    Check ($out -match '\* TEST2' -and $out -notmatch '起動ファイルがありません') 'list: 表示'
+
+    $out = AD remove TEST2
+    $d = Dump
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n5`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`n") 'remove: 棚から外し、自動起動も解除'
+    Check ($null -eq (FileBytes $d 'TEST2.APP')) 'remove: 起動ファイルを消す'
+
+    # 全角のタイトルは断る
+    [IO.File]::WriteAllText($ini2, "id=TEST3`r`ntitle=テスト`r`nboot=END`r`n", (New-Object Text.UTF8Encoding($false)))
+    $out = AD add $ini2
+    Check ($out -match '全角' -and $null -eq (FileBytes (Dump) 'TEST3.APP')) 'add: 全角タイトルは断る'
+
+    # AUTOEXEC.BAS がほかのアプリに書き換えられたら list が知らせる
+    Put 'AUTOEXEC.BAS' ([Text.Encoding]::ASCII.GetBytes("10 BLOAD `"AIRDECK.BIN`"`r`n"))
+    $out = AD list
+    Check ($out -match 'install で戻せます') 'list: AUTOEXEC.BAS の書き換えを知らせる'
+
+    # 本物のアプリ定義 (各アプリがビルド済みのとき)
+    $out = AD add (Join-Path $root 'apps\*.ini')
+    $cat = Text (Dump) 'AIRDESK.CAT'
+    Check ($cat -match 'AIRFRAME,' -and $cat -match 'AIRDECK,' -and $cat -match 'KEYCHK,') "add apps\*.ini: 3 つのアプリ $(if ($cat -notmatch 'KEYCHK,') { $out })"
+} finally {
+    try { $null = Invoke-WebRequest "http://localhost:$port/__quit" -UseBasicParsing -TimeoutSec 2 } catch { }
+    Stop-Job $mock -ErrorAction SilentlyContinue; Remove-Job $mock -Force -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
+}
+if ($fail) { Write-Host "$fail 件失敗" -ForegroundColor Red; exit 1 }
+Write-Host 'すべて成功' -ForegroundColor Green
