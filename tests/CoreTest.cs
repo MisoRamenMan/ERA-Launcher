@@ -50,10 +50,17 @@ public static class CoreTest
         var log = new List<string>();
         sh.Add(new List<AppDef> { AppDef.FddLink(fddBin) }, log.Add);
         Check(c.GetFile("FDDLINK.BIN").Length == fddBin.Length, "内蔵の FDDLINK.BIN を書き込む");
-        Check(text("FDDLINK.APP") == "10 CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R\r\n20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN \"AIRDESK.BAS\"\r\n\x1A", "FDDLINK.APP");
-        c.PutFile("FDDLINK.APP", Encoding.ASCII.GetBytes("10 BLOAD\"X.BIN\",R\r\n20 RUN \"AIRDESK.BAS\"\r\n\x1A"));
+        const string ret = "20 ON ERROR GOTO 30:OPEN \"AIRDESK.MEM\" FOR INPUT AS #1:INPUT #1,H!:CLOSE #1:CLEAR 200,H!:RUN \"AIRDESK.BAS\"\r\n30 RUN \"AIRDESK.BAS\"\r\n";
+        Check(text("FDDLINK.APP") == "10 CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R\r\n" + ret + "\x1A", "FDDLINK.APP");
+        Check(text("AUTOEXEC.BAS").Contains("OPEN \"AIRDESK.MEM\" FOR OUTPUT"), "AUTOEXEC.BAS が電源 ON のときのメモリの上限を書く");
+        foreach (string old in new[] { "20 RUN \"AIRDESK.BAS\"", "20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN \"AIRDESK.BAS\"" })
+        {
+            c.PutFile("FDDLINK.APP", Encoding.ASCII.GetBytes("10 BLOAD\"X.BIN\",R\r\n" + old + "\r\n\x1A"));
+            sh.Install(airdesk, autoexec, false);
+            Check(text("FDDLINK.APP") == "10 BLOAD\"X.BIN\",R\r\n" + ret + "\x1A", "ランチャーを入れ直すと、古い起動ファイルの戻り方を直す: " + old);
+        }
         sh.Install(airdesk, autoexec, false);
-        Check(text("FDDLINK.APP") == "10 BLOAD\"X.BIN\",R\r\n20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN \"AIRDESK.BAS\"\r\n\x1A", "ランチャーを入れ直すと、古い起動ファイルの戻り方を直す: " + text("FDDLINK.APP"));
+        Check(text("FDDLINK.APP") == "10 BLOAD\"X.BIN\",R\r\n" + ret + "\x1A", "直した起動ファイルはそのまま");
         Check(text("AIRDESK.CAT").EndsWith("FDDLINK,FDD ﾘﾝｸ  DSK <-> FDD\r\n"), "ランチャーに FDD リンク");
         Check(log.Any(l => l.Contains("FDDLINK.BIN")), "書き込んだファイルを知らせる");
 

@@ -205,7 +205,7 @@ public class AppDef
     public string Id, Title, Boot, Ini;
     public List<AppFile> Files = new List<AppFile>();
 
-    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", Catalog.FileName };
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", Catalog.FileName };
 
     public static AppDef FromIni(string path)
     {
@@ -255,17 +255,18 @@ public class AppDef
     // 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
     public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n" + ReturnLine, Id + " の boot"); }
 
-    // アプリから戻るときの行: アプリが CLEAR で下げたメモリの上限を Disk BASIC の上限 (HIMSAV) に戻してからランチャーを読む
-    //  (戻さないと、大きくなったランチャーが入らず Out of memory になる)
-    public const string ReturnLine = "20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN \"AIRDESK.BAS\"";
+    // アプリから戻るときの行: アプリが CLEAR で下げたメモリの上限を、電源 ON のときの値 (AUTOEXEC.BAS が AIRDESK.MEM に書いておく) に戻してからランチャーを読む
+    //  (戻さないと、大きくなったランチャーが入らず Out of memory になる。AIRDESK.MEM が読めなければそのまま戻る)
+    public const string ReturnLine = "20 ON ERROR GOTO 30:OPEN \"AIRDESK.MEM\" FOR INPUT AS #1:INPUT #1,H!:CLOSE #1:CLEAR 200,H!:RUN \"AIRDESK.BAS\"\n30 RUN \"AIRDESK.BAS\"";
 
-    // ほかのアプリ (AirFrame など) が書いた起動ファイルの「20 RUN "AIRDESK.BAS"」を ReturnLine に直す。直さなくてよければ null
+    // 古い戻り方 (「20 RUN "AIRDESK.BAS"」や、前の版の F349 を使う CLEAR) を ReturnLine に直す。直さなくてよければ null
+    //  (AirFrame などほかのアプリが書いた起動ファイルも直す)
+    static readonly Regex OldReturn = new Regex("(?m)^20 (CLEAR 200,PEEK\\(&HF349\\)\\+PEEK\\(&HF34A\\)\\*256:)?RUN ?\"AIRDESK\\.BAS\"(?=\\r?$)");
     public static byte[] FixLauncher(byte[] app)
     {
         string t = Encoding.GetEncoding(932).GetString(app);
-        var re = new Regex("(?m)^20 RUN ?\"AIRDESK\\.BAS\"(?=\\r?$)");
-        if (!re.IsMatch(t)) return null;
-        return Encoding.GetEncoding(932).GetBytes(re.Replace(t, ReturnLine));
+        if (!OldReturn.IsMatch(t)) return null;
+        return Encoding.GetEncoding(932).GetBytes(OldReturn.Replace(t, ReturnLine.Replace("\n", "\r\n")));
     }
 
     // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)

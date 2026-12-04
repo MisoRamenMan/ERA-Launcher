@@ -101,6 +101,7 @@ boot=CLEAR 200,&HA000:BLOAD"AIRFRAME.BIN":DEFUSR=&HA000:A=USR(0)
 - `AIRDESK.BAS`: ランチャーのメニュー
 - `AIRDESK.CAT`: ランチャーの中身（1 行目 `AIRDESK1`、2 行目 自動起動する ID、3 行目 待ち秒数、4 行目から `ID,タイトル`）
 - `AIRDESK.REQ` / `AIRDESK.STS`: PC からランチャーへの依頼（`AIRDESK <番号> RUN <ID>` など）と、その返事
+- `AIRDESK.MEM`: 電源 ON のときのメモリの上限（`AUTOEXEC.BAS` が書く）。アプリから戻るとき、`<ID>.APP` がこの値に戻してからランチャーを開く
 - `<ID>.APP`: 各アプリの起動用 BASIC
 
 ## 注意

@@ -155,8 +155,10 @@ function Read-AppIni([string]$Path) {
     [pscustomobject]@{ Id = $id; Title = $d['title']; Boot = $d['boot']; Files = $files; Ini = $full }
 }
 # 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
-#  戻るときは、アプリが CLEAR で下げたメモリの上限を Disk BASIC の上限 (HIMSAV) に戻してからランチャーを読む
-$returnLine = '20 CLEAR 200,PEEK(&HF349)+PEEK(&HF34A)*256:RUN "AIRDESK.BAS"'
+#  戻るときは、アプリが CLEAR で下げたメモリの上限を、電源 ON のときの値 (AUTOEXEC.BAS が AIRDESK.MEM に書いておく) に戻してからランチャーを読む
+$returnLine = "20 ON ERROR GOTO 30:OPEN `"AIRDESK.MEM`" FOR INPUT AS #1:INPUT #1,H!:CLOSE #1:CLEAR 200,H!:RUN `"AIRDESK.BAS`"`n30 RUN `"AIRDESK.BAS`""
+# 古い戻り方 (20 RUN "AIRDESK.BAS" や、前の版の F349 を使う CLEAR)
+$oldReturn = '(?m)^20 (CLEAR 200,PEEK\(&HF349\)\+PEEK\(&HF34A\)\*256:)?RUN ?"AIRDESK\.BAS"(?=\r?$)'
 function New-Launcher($App) {
     ConvertTo-MsxBasic "10 $($App.Boot)`n$returnLine" "$($App.Ini) の boot"
 }
@@ -350,7 +352,7 @@ switch ($Command.ToLower()) {
                 $b = Get-EseramFile "$($a.Id).APP"
                 if ($null -eq $b) { continue }
                 $t = $sjis.GetString($b)
-                $n = [regex]::Replace($t, '(?m)^20 RUN ?"AIRDESK\.BAS"(?=\r?$)', $returnLine)
+                $n = [regex]::Replace($t, $oldReturn, $returnLine.Replace("`n", "`r`n"))
                 if ($n -ne $t) { Send-EseramFile "$($a.Id).APP" $sjis.GetBytes($n) -Quiet }
             }
         }
