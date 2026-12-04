@@ -1,0 +1,571 @@
+// AirDesk の中身 (画面なし): ESERAMair の REST API、アプリ棚、FDD リンク
+//  airdesk.ps1 と同じ動き。画面 (MainForm.cs) とテスト (tests\CoreTest.cs) から使う。
+//  C# 5 (.NET Framework 4.x 付属の csc) で書く。
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+public class EseramResponse
+{
+    public int Status;
+    public byte[] Bytes;
+    public string Text { get { return Encoding.UTF8.GetString(Bytes); } }
+    public bool Ok { get { return Status >= 200 && Status < 300; } }
+}
+
+// ---------------------------------------------------------------- ESERAMair REST API
+public class EseramClient
+{
+    public string BaseUrl;
+    public int TimeoutMs = 20000;
+
+    static EseramClient()
+    {
+        ServicePointManager.Expect100Continue = false;   // Pico の簡易サーバー向け
+    }
+
+    // "192.168.1.50" / "192.168.1.50:8080" / "http://eseram.local:8080/" のどれでも可
+    public EseramClient(string host)
+    {
+        string h = (host ?? "").Trim();
+        if (h.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) h = h.Substring(7);
+        h = h.TrimEnd('/');
+        if (h.Length == 0) throw new Exception("ESERAMair のアドレスを入力してください");
+        if (h.IndexOf(':') < 0) h += ":8080";
+        BaseUrl = "http://" + h;
+    }
+
+    public EseramResponse Request(string method, string path, byte[] body)
+    {
+        var req = (HttpWebRequest)WebRequest.Create(BaseUrl + path);
+        req.Method = method;
+        req.Timeout = TimeoutMs;
+        req.ReadWriteTimeout = TimeoutMs;
+        req.KeepAlive = false;          // 同時に 1 リクエストしか受け付けないため
+        if (body != null)
+        {
+            req.ContentType = "application/octet-stream";
+            req.ContentLength = body.Length;
+            using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+        }
+        else if (method != "GET")
+        {
+            req.ContentLength = 0;
+        }
+        HttpWebResponse res;
+        try { res = (HttpWebResponse)req.GetResponse(); }
+        catch (WebException ex)
+        {
+            res = ex.Response as HttpWebResponse;
+            if (res == null)
+                throw new Exception(BaseUrl + " が応答しません (" + ex.Message + ")。"
+                    + "続くときは ESERAMair の Pico が止まっている可能性があるので、MSX の電源を入れ直してください"
+                    + " (MSX のリセットでは Pico は再起動しません)。");
+        }
+        using (res)
+        using (var ms = new MemoryStream())
+        {
+            res.GetResponseStream().CopyTo(ms);
+            return new EseramResponse { Status = (int)res.StatusCode, Bytes = ms.ToArray() };
+        }
+    }
+
+    public void PutFile(string name, byte[] data)
+    {
+        var r = Request("POST", "/fat/files/" + name, data);
+        if (!r.Ok) throw new Exception(string.Format("{0} の書き込みに失敗しました (HTTP {1}): {2}", name, r.Status, r.Text));
+    }
+
+    public byte[] GetFile(string name)
+    {
+        var r = Request("GET", "/fat/files/" + name, null);
+        if (r.Status == 200) return r.Bytes;
+        if (r.Status == 404) return null;
+        throw new Exception(string.Format("{0} を読めませんでした (HTTP {1})", name, r.Status));
+    }
+
+    public void DeleteFile(string name) { Request("DELETE", "/fat/files/" + name, null); }
+
+    // ファイルの大きさ (なければ 0)
+    public long FileSize(string name)
+    {
+        var r = Request("GET", "/fat/files/" + name + "?stat=true", null);
+        if (r.Status != 200) return 0;
+        var d = new JavaScriptSerializer().DeserializeObject(r.Text) as Dictionary<string, object>;
+        return (d != null && d.ContainsKey("size")) ? Convert.ToInt64(d["size"]) : 0;
+    }
+
+    // RAM ディスクの空き (バイト)
+    public long FreeSpace()
+    {
+        var r = Request("GET", "/fat/status", null);
+        if (r.Status != 200) throw new Exception("ESERAMair の状態を読めませんでした (HTTP " + r.Status + ")");
+        var d = new JavaScriptSerializer().DeserializeObject(r.Text) as Dictionary<string, object>;
+        if (d == null || !d.ContainsKey("free_size")) throw new Exception("ESERAMair の空き容量がわかりません: " + r.Text);
+        return Convert.ToInt64(d["free_size"]);
+    }
+}
+
+// ---------------------------------------------------------------- MSX の文字コード
+//  半角カナは Shift_JIS の 1 バイト文字と同じ
+public static class MsxText
+{
+    static readonly Encoding enc = Encoding.GetEncoding(932, EncoderFallback.ExceptionFallback, new DecoderReplacementFallback("?"));
+
+    public static byte[] Bytes(string text, string what)
+    {
+        byte[] b;
+        try { b = enc.GetBytes(text); }
+        catch (EncoderFallbackException) { throw new Exception(what + " に MSX で表示できない文字があります: " + text); }
+        if (b.Length != text.Length) throw new Exception(what + " に全角文字があります (半角英数・半角カナだけにしてください): " + text);
+        return b;
+    }
+
+    public static string Decode(byte[] b) { return enc.GetString(b); }
+
+    // BASIC のテキストを MSX 用の ASCII セーブ形式 (CRLF + 末尾 1Ah) にする
+    public static byte[] Basic(string text, string what)
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n').Where(l => l.Trim().Length > 0).ToList();
+        foreach (var l in lines) if (l.Length > 250) throw new Exception(what + " の行が長すぎます: " + l);
+        var b = new List<byte>(Bytes(string.Join("\r\n", lines) + "\r\n", what));
+        b.Add(0x1A);
+        return b.ToArray();
+    }
+}
+
+// ---------------------------------------------------------------- アプリ棚
+public class ShelfApp
+{
+    public string Id, Title;
+}
+
+// AIRDESK.CAT: 1 行目 AIRDESK1 / 2 行目 自動起動する ID (空 = しない) / 3 行目 待ち秒数 / 4 行目から "ID,タイトル"
+public class Catalog
+{
+    public const string FileName = "AIRDESK.CAT";
+    const string Magic = "AIRDESK1";
+    public string Auto = "";
+    public int Wait = 3;
+    public List<ShelfApp> Apps = new List<ShelfApp>();
+
+    public static Catalog Parse(byte[] b)
+    {
+        string t = MsxText.Decode(b.Where(x => x != 0x1A).ToArray());
+        var lines = t.Replace("\r\n", "\n").Split('\n');
+        if (lines.Length < 3 || lines[0] != Magic) throw new Exception(FileName + " の形式が違います");
+        var c = new Catalog { Auto = lines[1].Trim() };
+        int w; c.Wait = int.TryParse(lines[2].Trim(), out w) ? w : 0;
+        for (int i = 3; i < lines.Length; i++)
+        {
+            int p = lines[i].IndexOf(',');
+            if (p > 0) c.Apps.Add(new ShelfApp { Id = lines[i].Substring(0, p), Title = lines[i].Substring(p + 1) });
+        }
+        return c;
+    }
+
+    public byte[] ToBytes()
+    {
+        var lines = new List<string> { Magic, Auto, Wait.ToString() };
+        lines.AddRange(Apps.Select(a => a.Id + "," + a.Title));
+        return MsxText.Bytes(string.Join("\r\n", lines) + "\r\n", FileName);
+    }
+
+    public ShelfApp Find(string id) { return Apps.FirstOrDefault(a => a.Id == id); }
+}
+
+// ESERAMair に書き込むアプリのファイル (PC のファイルか、アプリに埋め込んだデータ)
+public class AppFile
+{
+    public string Name;
+    public string Path;
+    public byte[] Data;
+    public byte[] Load() { return Data ?? File.ReadAllBytes(Path); }
+    public long Length { get { return Data != null ? Data.Length : new FileInfo(Path).Length; } }
+}
+
+// アプリ定義 (apps\*.ini と同じ)
+public class AppDef
+{
+    public string Id, Title, Boot, Ini;
+    public List<AppFile> Files = new List<AppFile>();
+
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", Catalog.FileName };
+
+    public static AppDef FromIni(string path)
+    {
+        if (!File.Exists(path)) throw new Exception(path + " がありません");
+        string full = System.IO.Path.GetFullPath(path);
+        var d = new Dictionary<string, string>();
+        foreach (var l in File.ReadAllLines(full, Encoding.UTF8))
+        {
+            string t = l.Trim();
+            if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
+            int p = t.IndexOf('=');
+            if (p > 0) d[t.Substring(0, p).Trim().ToLowerInvariant()] = t.Substring(p + 1).Trim();
+        }
+        foreach (var k in new[] { "id", "title", "boot" })
+            if (!d.ContainsKey(k) || d[k].Length == 0) throw new Exception(path + " に " + k + "= がありません");
+        var a = new AppDef { Id = d["id"].ToUpperInvariant(), Title = d["title"], Boot = d["boot"], Ini = full };
+        a.Validate(path);
+        string dir = System.IO.Path.GetDirectoryName(full);
+        if (d.ContainsKey("dir") && d["dir"].Length > 0) dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, d["dir"]));
+        if (d.ContainsKey("files"))
+            foreach (var f0 in d["files"].Split(','))
+            {
+                string f = f0.Trim();
+                if (f.Length == 0) continue;
+                string fp = System.IO.Path.Combine(dir, f);
+                if (!File.Exists(fp)) throw new Exception(fp + " がありません (先にそのアプリをビルドしてください)");
+                a.AddFile(System.IO.Path.GetFileName(fp), fp, null);
+            }
+        return a;
+    }
+
+    public void Validate(string where)
+    {
+        if (!Regex.IsMatch(Id, "^[A-Z0-9_]{1,8}$")) throw new Exception(where + " の id は半角英数字 8 文字以内にしてください: " + Id);
+        if (Id == "AIRDESK" || Id == "AUTOEXEC") throw new Exception(where + " の id に " + Id + " は使えません");
+        MsxText.Bytes(Title, where + " の title");
+    }
+
+    public void AddFile(string name, string path, byte[] data)
+    {
+        string n = name.ToUpperInvariant();
+        if (!Regex.IsMatch(n, @"^[A-Z0-9_\-]{1,8}(\.[A-Z0-9_\-]{1,3})?$")) throw new Exception("MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください: " + n);
+        if (Reserved.Contains(n) || n == Id + ".APP") throw new Exception(n + " は AirDesk が使う名前なので書き込めません");
+        Files.Add(new AppFile { Name = n, Path = path, Data = data });
+    }
+
+    // 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらアプリ棚に戻る
+    public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n20 RUN \"AIRDESK.BAS\"", Id + " の boot"); }
+
+    // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)
+    public static AppDef FddLink(byte[] bin)
+    {
+        var a = new AppDef { Id = "FDDLINK", Title = "FDD ﾘﾝｸ  DSK <-> FDD", Boot = "CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R", Ini = "(AirDesk に内蔵)" };
+        a.AddFile("FDDLINK.BIN", null, bin);
+        return a;
+    }
+}
+
+public class Shelf
+{
+    readonly EseramClient c;
+    public Shelf(EseramClient client) { c = client; }
+
+    public Catalog Read()
+    {
+        var b = c.GetFile(Catalog.FileName);
+        return b == null ? null : Catalog.Parse(b);
+    }
+
+    public Catalog ReadInstalled()
+    {
+        var cat = Read();
+        if (cat == null) throw new Exception("アプリ棚がまだありません。先に「アプリ棚を入れる」を実行してください");
+        return cat;
+    }
+
+    public void Write(Catalog cat) { c.PutFile(Catalog.FileName, cat.ToBytes()); }
+
+    public static bool IsOurAutoexec(byte[] b) { return b != null && Encoding.ASCII.GetString(b).Contains("AIRDESK"); }
+
+    public bool AutoexecIsOurs() { return IsOurAutoexec(c.GetFile("AUTOEXEC.BAS")); }
+
+    public static string AutoexecHint(byte[] b)
+    {
+        string t = Encoding.ASCII.GetString(b);
+        if (t.Contains("AIRDECK.BIN")) return "AirDeck";
+        if (t.Contains("AIRFRAME.BIN")) return "AirFrame";
+        if (t.Contains("KEYCHK.BIN")) return "KEYチェッカー";
+        return "ほかのプログラム";
+    }
+
+    // 今の AUTOEXEC.BAS がほかのもので、AUTOEXEC.BAK がもうあるとき、その説明 (なければ null)。
+    // これが null でなければ、force なしの Install は断る
+    public string BackupConflict()
+    {
+        var cur = c.GetFile("AUTOEXEC.BAS");
+        if (cur == null || IsOurAutoexec(cur) || c.GetFile("AUTOEXEC.BAK") == null) return null;
+        return AutoexecHint(cur);
+    }
+
+    // AUTOEXEC.BAS をアプリ棚にする。戻り値は利用者への説明
+    public string Install(string airdeskBas, string autoexecBas, bool force)
+    {
+        string msg = "アプリ棚を入れました。";
+        var cur = c.GetFile("AUTOEXEC.BAS");
+        if (cur != null && !IsOurAutoexec(cur))
+        {
+            string hint = AutoexecHint(cur);
+            if (c.GetFile("AUTOEXEC.BAK") == null)
+            {
+                c.PutFile("AUTOEXEC.BAK", cur);
+                msg += "今の AUTOEXEC.BAS (" + hint + ") は AUTOEXEC.BAK として残しました。";
+            }
+            else if (!force)
+                throw new Exception("今の AUTOEXEC.BAS (" + hint + ") を残そうとしましたが、AUTOEXEC.BAK がすでにあります");
+            else msg += "今の AUTOEXEC.BAS (" + hint + ") は残さずに置き換えました。";
+        }
+        c.PutFile("AIRDESK.BAS", MsxText.Basic(airdeskBas, "AIRDESK.BAS"));
+        c.PutFile("AUTOEXEC.BAS", MsxText.Basic(autoexecBas, "AUTOEXEC.BAS"));
+        if (Read() == null) Write(new Catalog());
+        return msg;
+    }
+
+    // アプリを登録して、ファイルを書き込む (登録済みなら最新版に書き直す)
+    public void Add(IList<AppDef> apps, Action<string> log)
+    {
+        var cat = ReadInstalled();
+        // 空き容量 (容量不足の書き込みでも Pico が止まるので、先に確かめる)
+        long need = 0;
+        foreach (var a in apps) foreach (var f in a.Files) need += f.Length - c.FileSize(f.Name);
+        long free = c.FreeSpace();
+        if (need + 4096 > free) throw new Exception(string.Format("ESERAMair の空きが足りません (必要 約 {0}KB / 空き {1}KB)", need / 1024, free / 1024));
+        foreach (var a in apps)
+        {
+            if (log != null) log(a.Id + ": " + a.Title);
+            foreach (var f in a.Files)
+            {
+                var data = f.Load();
+                c.PutFile(f.Name, data);
+                if (log != null) log("  書き込みました: " + f.Name + " (" + data.Length + " バイト)");
+            }
+            c.PutFile(a.Id + ".APP", a.Launcher());
+            var e = cat.Find(a.Id);
+            if (e != null) e.Title = a.Title; else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title });
+        }
+        Write(cat);
+    }
+
+    public void Remove(string id)
+    {
+        var cat = ReadInstalled();
+        var e = cat.Find(id);
+        if (e == null) throw new Exception(id + " は棚にありません");
+        cat.Apps.Remove(e);
+        if (cat.Auto == id) cat.Auto = "";
+        c.DeleteFile(id + ".APP");
+        Write(cat);
+    }
+
+    // id = "" で自動起動しない
+    public void SetAuto(string id, int wait)
+    {
+        if (wait < 0 || wait > 30) throw new Exception("待ち時間は 0〜30 秒にしてください");
+        var cat = ReadInstalled();
+        if (id.Length > 0 && cat.Find(id) == null) throw new Exception(id + " は棚にありません");
+        cat.Auto = id;
+        cat.Wait = wait;
+        Write(cat);
+    }
+
+    // 棚にあるのに起動ファイル (<ID>.APP) がないアプリ
+    public bool HasLauncher(string id) { return c.FileSize(id + ".APP") > 0; }
+}
+
+// ---------------------------------------------------------------- FDD リンク (MSX 側は FDDLINK.BIN)
+//  PC -> MSX: DCPY.REQ "FDDLINK <seq> INFO | WRITE <k> <first> <count> <total> | READ <k> <first> <count> | FORMAT <n>"
+//  MSX -> PC: DCPY.STS "FDDLINK <seq> DONE | INFO <total> <media> | CHOICES <選択肢 (改行は |)> | BUSY CONFIRM | ABORT | ERR <理由> ..."
+//  DSK は DCPY.DAT で 288 セクタ (144KB) ずつやり取りする (ESERAMair の空きに 720KB を置かなくて済むように)
+public class FddLink
+{
+    public const int ChunkSec = 288;
+    readonly EseramClient c;
+    public int PollMs = 2000;
+    public Action<string> Log;              // 進み具合の文
+    public Action Confirm;                  // MSX の画面で確認を待っているとき (1 回だけ呼ぶ)
+    public Action<int, int> Progress;       // (済んだセクタ, 全部)
+    int seq;
+
+    public FddLink(EseramClient client) { c = client; }
+
+    void Say(string s) { if (Log != null) Log(s); }
+
+    void StartSeq()
+    {
+        var b = c.GetFile("DCPY.REQ");
+        Match m;
+        seq = b != null && (m = Regex.Match(Encoding.ASCII.GetString(b), @"^FDDLINK (\d+)")).Success ? int.Parse(m.Groups[1].Value) % 30000 + 1 : 1;
+    }
+    void NextSeq() { seq = seq % 30000 + 1; }
+
+    // 依頼を書いて、同じ番号の返事が来るまで待つ。返事 (DONE などの部分) を返す
+    string Call(string request, int firstTimeoutSec, int timeoutSec)
+    {
+        c.PutFile("DCPY.REQ", Encoding.ASCII.GetBytes("FDDLINK " + seq + " " + request + "\r\n"));
+        var sw = Stopwatch.StartNew();
+        bool heard = false, told = false;
+        while (true)
+        {
+            Thread.Sleep(PollMs);
+            var b = c.GetFile("DCPY.STS");
+            if (b != null)
+            {
+                var m = Regex.Match(MsxText.Decode(b), "^FDDLINK " + seq + @" (.*?)\s*$");
+                if (m.Success)
+                {
+                    string r = m.Groups[1].Value;
+                    if (r != "BUSY CONFIRM") return r;
+                    if (!told) { told = true; if (Confirm != null) Confirm(); }
+                    heard = true;
+                    continue;                   // 確認を待つ (時間切れにしない)
+                }
+            }
+            int limit = heard ? timeoutSec : firstTimeoutSec;
+            if (sw.Elapsed.TotalSeconds > limit)
+            {
+                if (heard) throw new Exception("MSX から返事がありません (" + limit + " 秒)。MSX の画面を確かめてください");
+                throw new Exception("MSX が応答しません。MSX でアプリ棚の「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
+            }
+        }
+    }
+
+    public static string ErrorText(string r, int dskSectors)
+    {
+        var w = r.Split(' ');
+        string a = w.Length > 2 ? w[2] : "";
+        switch (w.Length > 1 ? w[1] : "")
+        {
+            case "FORMAT": return "FDD のフォーマットが DSK と違います (FDD は " + a + " セクタ、DSK は " + dskSectors + " セクタ)。FDD を DSK と同じ形式 (720KB の DSK なら 2DD) でフォーマットしてください";
+            case "READ": return "FDD のセクタ " + a + " 付近を読めませんでした (ディスクが入っていない・フォーマットされていない・傷んでいる)";
+            case "WRITE": return "FDD のセクタ " + a + " 付近に書き込めませんでした (書き込み禁止になっていないか、ディスクが傷んでいないか確かめてください)";
+            case "NODATA": return "MSX が DCPY.DAT を見つけられませんでした";
+            case "SHORT": return "DCPY.DAT が途中で切れていました";
+            case "CREATE": return "MSX が ESERAMair に DCPY.DAT を作れませんでした";
+            case "FULL": return "ESERAMair の空きが足りず、MSX が DCPY.DAT を書けませんでした";
+            case "COMMAND": return "MSX 側の FDDLINK.BIN が古いようです (「FDD リンクを棚に入れる」で入れ直してください)";
+            case "CHOICE": return "フォーマットの種類の番号が違います";
+            case "FMTFAIL":
+                {
+                    int code; int.TryParse(a, out code);
+                    string why = code == 0 || code == 248 ? "書き込み禁止になっています" : code == 2 || code == 252 ? "ディスクが入っていません" : "エラーの種類 " + a;
+                    return "フォーマットできませんでした (" + why + ")";
+                }
+        }
+        return "MSX でエラー: " + r;
+    }
+
+    static Exception Fail(string r, int dskSectors)
+    {
+        return new Exception(r == "ABORT" ? "MSX で中止しました" : ErrorText(r, dskSectors));
+    }
+
+    void CheckChunkSpace()
+    {
+        long free = c.FreeSpace() + c.FileSize("DCPY.DAT");
+        long need = ChunkSec * 512 + 32 * 1024;
+        if (free < need) throw new Exception(string.Format("ESERAMair の空きが足りません (必要 {0}KB / 空き {1}KB)。不要なファイルを消してください", need / 1024, free / 1024));
+    }
+
+    void Report(int done, int total) { if (Progress != null) Progress(done, total); }
+
+    // DSK イメージを実 FDD に書き込む (最初に MSX の画面で確認する)
+    public void Write(byte[] dsk)
+    {
+        if (dsk.Length == 0 || dsk.Length % 512 != 0) throw new Exception("DSK の大きさが 512 バイト単位ではありません (" + dsk.Length + " バイト)");
+        int total = dsk.Length / 512;
+        int bpb = BitConverter.ToUInt16(dsk, 0x13);
+        if (bpb != total) Say("注意: DSK の中の総セクタ数 (" + bpb + ") とファイルの大きさ (" + total + " セクタ) が違います。ファイルの大きさで書き込みます");
+        CheckChunkSpace();
+        StartSeq();
+        Report(0, total);
+        try
+        {
+            for (int k = 0; k * ChunkSec < total; k++)
+            {
+                int first = k * ChunkSec, count = Math.Min(ChunkSec, total - first);
+                var part = new byte[count * 512];
+                Array.Copy(dsk, first * 512, part, 0, part.Length);
+                c.PutFile("DCPY.DAT", part);
+                string r = Call(string.Format("WRITE {0} {1} {2} {3}", k, first, count, total), 20, 300);
+                if (r != "DONE") throw Fail(r, total);
+                Report(first + count, total);
+                NextSeq();
+            }
+        }
+        finally { c.DeleteFile("DCPY.DAT"); }
+    }
+
+    // FDD の総セクタ数とメディア ID
+    public int[] Info()
+    {
+        string r = Call("INFO", 20, 60);
+        var m = Regex.Match(r, @"^INFO (\d+) (\d+)$");
+        if (!m.Success) throw Fail(r, 0);
+        return new[] { int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value) };
+    }
+
+    // 実 FDD を DSK イメージに吸い出す
+    public byte[] Read()
+    {
+        StartSeq();
+        var info = Info();
+        int total = info[0];
+        if (total <= 0 || total > 65535) throw new Exception("FDD の総セクタ数がおかしいです (" + total + ")");
+        Say(string.Format("FDD: {0} セクタ ({1}KB、メディア ID {2:X2}h) を吸い出します", total, total / 2, info[1]));
+        CheckChunkSpace();
+        var all = new MemoryStream();
+        Report(0, total);
+        try
+        {
+            for (int k = 0; k * ChunkSec < total; k++)
+            {
+                NextSeq();
+                int first = k * ChunkSec, count = Math.Min(ChunkSec, total - first);
+                string r = Call(string.Format("READ {0} {1} {2}", k, first, count), 20, 300);
+                if (r != "DONE") throw Fail(r, total);
+                var part = c.GetFile("DCPY.DAT");
+                if (part == null || part.Length != count * 512)
+                    throw new Exception(string.Format("DCPY.DAT の大きさが違います ({0} バイト、{1} バイトのはず)", part == null ? 0 : part.Length, count * 512));
+                all.Write(part, 0, part.Length);
+                Report(first + count, total);
+            }
+        }
+        finally { c.DeleteFile("DCPY.DAT"); }
+        return all.ToArray();
+    }
+
+    // フォーマットの種類 (MSX のディスク ROM が持っている選択肢。例 "2 - Double sided, 9 sectors")
+    public List<string> Choices()
+    {
+        StartSeq();
+        string r = Call("FORMAT 0", 20, 60);
+        var m = Regex.Match(r, "^CHOICES ?(.*)$");
+        if (!m.Success) throw Fail(r, 0);
+        return m.Groups[1].Value.Split('|').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+    }
+
+    // 2DD (両面) の番号。わからなければ 0
+    public static int PickDoubleSided(List<string> choices)
+    {
+        if (choices.Count <= 1) return 1;
+        var hit = choices.Where(s => Regex.IsMatch(s, @"(?i)double|2dd|720|2 ?sides?")).ToList();
+        if (hit.Count == 1)
+        {
+            var m = Regex.Match(hit[0], @"^(\d)");
+            if (m.Success) return int.Parse(m.Groups[1].Value);
+        }
+        return 0;
+    }
+
+    // 実 FDD をフォーマットする (MSX の画面で確認してから)。戻り値はフォーマット後の [総セクタ数, メディア ID] (読めなければ null)
+    public int[] Format(int choice)
+    {
+        if (choice < 1 || choice > 9) throw new Exception("フォーマットの種類は 1〜9 です");
+        StartSeq();
+        string r = Call("FORMAT " + choice, 20, 300);
+        if (r != "DONE") throw Fail(r, 0);
+        NextSeq();
+        try { return Info(); }
+        catch (Exception ex) { Say("フォーマットは終わりましたが、確かめのための読み込みに失敗しました: " + ex.Message); return null; }
+    }
+}

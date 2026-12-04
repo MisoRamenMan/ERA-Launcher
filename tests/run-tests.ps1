@@ -179,8 +179,34 @@ try {
     Stop-Job $mock -ErrorAction SilentlyContinue; Remove-Job $mock -Force -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
-Write-Host '[FDDLINK.BIN を Z80 エミュレータで]'
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+
+Write-Host '[Windows アプリの中身 (AirDeskCore.cs) とモックの ESERAMair]'
+& $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\CoreTest.exe" /r:System.Web.Extensions.dll "$root\app\AirDeskCore.cs" "$root\tests\CoreTest.cs"
+if ($LASTEXITCODE -ne 0) { Check $false 'CoreTest.exe のビルド' }
+else {
+    $port2 = 18182
+    $mock2 = Start-Job -ScriptBlock { param($p, $s) & $s -Port $p } -ArgumentList $port2, (Join-Path $PSScriptRoot 'mock-eseram.ps1')
+    $floppy2 = Join-Path ([IO.Path]::GetTempPath()) ("airdesk-floppy-" + [guid]::NewGuid().ToString('N') + '.img')
+    [IO.File]::WriteAllBytes($floppy2, (New-Object byte[] (1440 * 512)))
+    try {
+        $up = $false
+        for ($i = 0; $i -lt 50 -and -not $up; $i++) {
+            try { $null = Invoke-WebRequest "http://localhost:$port2/fat/status" -UseBasicParsing -TimeoutSec 2; $up = $true } catch { Start-Sleep -Milliseconds 200 }
+        }
+        $fake2 = Start-Job -ScriptBlock { param($p, $s, $f) & $s -Port $p -Floppy $f } -ArgumentList $port2, (Join-Path $PSScriptRoot 'fake-msx.ps1'), $floppy2
+        Start-Sleep -Milliseconds 800
+        & "$root\build\CoreTest.exe" $port2 $floppy2 "$root\src" "$root\build\FDDLINK.BIN"
+        Check ($LASTEXITCODE -eq 0) 'AirDeskCore.cs のテスト'
+    } finally {
+        try { $null = Invoke-WebRequest "http://localhost:$port2/fat/files/FAKE.QUIT" -Method Post -Body ([byte[]](1)) -UseBasicParsing -TimeoutSec 2 } catch { }
+        try { $null = Invoke-WebRequest "http://localhost:$port2/__quit" -UseBasicParsing -TimeoutSec 2 } catch { }
+        foreach ($j in $fake2, $mock2) { if ($j) { Stop-Job $j -ErrorAction SilentlyContinue; Remove-Job $j -Force -ErrorAction SilentlyContinue } }
+        Remove-Item $floppy2 -ErrorAction SilentlyContinue
+    }
+}
+
+Write-Host '[FDDLINK.BIN を Z80 エミュレータで]'
 & $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\FddEmu.exe" "$root\tests\Z80.cs" "$root\tests\FddEmu.cs"
 if ($LASTEXITCODE -ne 0) { Check $false 'FddEmu.exe のビルド' }
 else {

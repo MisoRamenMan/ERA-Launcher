@@ -1,4 +1,4 @@
-﻿# ビルド: build\DRIVES.BIN (ドライブ確認ツール), build\FDDLINK.BIN (DSK <-> FDD)
+﻿# ビルド: build\DRIVES.BIN (ドライブ確認ツール), build\FDDLINK.BIN (DSK <-> FDD), build\AirDesk.exe (Windows アプリ)
 #  ソースの文字列に書いた半角カナは、MSX の文字コード (Shift_JIS の 1 バイト文字と同じ) に変換してからアセンブルする
 #  -Test を付けると、続けてテスト (tests\run-tests.ps1) も実行する
 param([switch]$Test)
@@ -22,7 +22,17 @@ foreach ($name in 'drives', 'fddlink') {
     & .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war "--lst=build/$name.lst" "--sym=build/$name.sym" $tmp
     if ($LASTEXITCODE -ne 0) { throw "assemble failed: $name" }
 }
-foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
+# Windows アプリ (アプリ棚の BASIC と FDDLINK.BIN を埋め込む)。.NET Framework 4.x 付属の csc を使う
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+$icon = if (Test-Path app\AirDesk.ico) { '/win32icon:app\AirDesk.ico' } else { $null }
+& $csc /nologo /codepage:65001 /target:winexe /optimize+ /out:build\AirDesk.exe $icon `
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
+    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN `
+    app\MainForm.cs app\AirDeskCore.cs
+if ($LASTEXITCODE -ne 0) { throw "AirDesk.exe build failed ($LASTEXITCODE)" }
+
+foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN', 'AirDesk.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
 
 if ($Test) {
     & (Join-Path $PSScriptRoot 'tests\run-tests.ps1')
