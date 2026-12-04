@@ -114,9 +114,9 @@ try {
         $d = New-Object byte[] ($total * 512); (New-Object Random $seed).NextBytes($d)
         $d[0x13] = $total -band 255; $d[0x14] = $total -shr 8; $d[0x15] = 0xF9; ,$d
     }
-    function Start-FakeMsx([string]$fl, [switch]$Refuse) {
+    function Start-FakeMsx([string]$fl, [switch]$Refuse, [switch]$Protect, [string]$Choices = '1 - 1 side|2 - 2 sides|') {
         $null = Invoke-WebRequest "http://localhost:$port/fat/files/FAKE.QUIT" -Method Delete -UseBasicParsing
-        Start-Job -ScriptBlock { param($p, $s, $f, $r) & $s -Port $p -Floppy $f -Refuse:$r } -ArgumentList $port, (Join-Path $PSScriptRoot 'fake-msx.ps1'), $fl, ([bool]$Refuse)
+        Start-Job -ScriptBlock { param($p, $s, $f, $r, $w, $c) & $s -Port $p -Floppy $f -Refuse:$r -Protect:$w -Choices $c } -ArgumentList $port, (Join-Path $PSScriptRoot 'fake-msx.ps1'), $fl, ([bool]$Refuse), ([bool]$Protect), $Choices
     }
     function Stop-FakeMsx($j) { Put 'FAKE.QUIT' ([byte[]](1)); Wait-Job $j -Timeout 10 | Out-Null; Remove-Job $j -Force }
     $floppy = Join-Path $tmp 'floppy.img'
@@ -144,6 +144,32 @@ try {
     [IO.File]::WriteAllBytes($floppy, (New-Disk 1440 14))
     $out = AD fdd-write $dskPath -PollMs 150
     Check ($out -match 'MSX で中止しました') 'fdd-write: MSX で中止したとき'
+    $out = AD fdd-format -PollMs 150
+    Check ($out -match 'MSX で中止しました') 'fdd-format: MSX で中止したとき'
+    Stop-FakeMsx $fake
+
+    # ---- FDD のフォーマット
+    $fake = Start-FakeMsx $floppy
+    Start-Sleep -Milliseconds 800
+    [IO.File]::WriteAllBytes($floppy, (New-Disk 720 15))
+    $out = AD fdd-format -PollMs 150
+    $fl = [IO.File]::ReadAllBytes($floppy)
+    Check ($out -match 'フォーマットしました: 1440 セクタ' -and $fl.Length -eq 1440 * 512 -and $fl[0x15] -eq 0xF9) "fdd-format: -Choice なしなら 2DD $(if ($out -notmatch 'フォーマットしました') { $out })"
+    Check ($out -match '2 - 2 sides' -and $out -match '確認してください') 'fdd-format: 種類を表示して MSX での確認を知らせる'
+    $out = AD fdd-format -Choice 1 -PollMs 150
+    Check ($out -match 'フォーマットしました: 720 セクタ' -and [IO.File]::ReadAllBytes($floppy).Length -eq 720 * 512) 'fdd-format -Choice 1: 1DD'
+    $out = AD fdd-format -Choice 5 -PollMs 150
+    Check ($out -match '選べません') 'fdd-format: 一覧にない番号は断る'
+    Stop-FakeMsx $fake
+    $fake = Start-FakeMsx $floppy -Protect
+    Start-Sleep -Milliseconds 800
+    $out = AD fdd-format -PollMs 150
+    Check ($out -match '書き込み禁止') 'fdd-format: 書き込み禁止を伝える'
+    Stop-FakeMsx $fake
+    $fake = Start-FakeMsx $floppy -Choices '1 - Type A|2 - Type B|'
+    Start-Sleep -Milliseconds 800
+    $out = AD fdd-format -PollMs 150
+    Check ($out -match '-Choice <番号>') 'fdd-format: 2DD がわからなければ番号を聞く'
     Stop-FakeMsx $fake
     [IO.File]::WriteAllBytes((Join-Path $tmp 'bad.dsk'), [byte[]](1..100))
     $out = AD fdd-write (Join-Path $tmp 'bad.dsk')

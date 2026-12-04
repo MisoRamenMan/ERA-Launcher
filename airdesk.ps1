@@ -9,7 +9,8 @@
     .\airdesk.ps1 list                    棚の中身を表示
     .\airdesk.ps1 fdd-write game.dsk      DSK イメージを MSX の実 FDD に書き込む
     .\airdesk.ps1 fdd-read  backup.dsk    MSX の実 FDD を DSK イメージに吸い出す
-                                          (どちらも MSX でアプリ棚の「FDD ﾘﾝｸ」を起動しておく)
+    .\airdesk.ps1 fdd-format [-Choice 2]  MSX の実 FDD をフォーマットする (-Choice なしなら 2DD を選ぶ)
+                                          (どれも MSX でアプリ棚の「FDD ﾘﾝｸ」を起動しておく)
 
   共通: -HostName (既定 eseram.local。環境変数 AIRDESK_HOST でも指定可) -Port (既定 8080)
 
@@ -23,6 +24,7 @@ param(
     [int]$Port = 8080,
     [int]$Wait = -1,
     [switch]$Force,
+    [int]$Choice = 0,            # fdd-format: フォーマットの種類の番号 (0 = 自動で 2DD)
     [int]$PollMs = 2000          # FDD リンク: MSX の返事を見る間隔
 )
 $ErrorActionPreference = 'Stop'
@@ -171,8 +173,8 @@ function Read-SourceBasic([string]$Name) { [IO.File]::ReadAllText((Join-Path $ro
 function Write-Caution { Write-Host "MSX はアプリ棚のメニュー画面か BASIC の Ok で止めておいてください (ディスク読み込み中に書き込むと ESERAMair が止まることがあります)。" -ForegroundColor Yellow }
 
 # ---- FDD リンク (MSX 側は FDDLINK.BIN) ----
-#  PC -> MSX: DCPY.REQ "FDDLINK <seq> INFO | WRITE <k> <first> <count> <total> | READ <k> <first> <count>"
-#  MSX -> PC: DCPY.STS "FDDLINK <seq> DONE | INFO <total> <media> | BUSY CONFIRM | ABORT | ERR <理由> ..."
+#  PC -> MSX: DCPY.REQ "FDDLINK <seq> INFO | WRITE <k> <first> <count> <total> | READ <k> <first> <count> | FORMAT <n>"
+#  MSX -> PC: DCPY.STS "FDDLINK <seq> DONE | INFO <total> <media> | CHOICES <選択肢 (改行は |)> | BUSY CONFIRM | ABORT | ERR <理由> ..."
 #  DSK は DCPY.DAT で 288 セクタ (144KB) ずつやり取りする (ESERAMair の空きに 720KB を置かなくて済むように)
 $chunkSec = 288
 function Get-NextSeq {
@@ -188,10 +190,10 @@ function Invoke-FddLink([int]$Seq, [string]$Request, [int]$FirstTimeoutSec, [int
     while ($true) {
         Start-Sleep -Milliseconds $PollMs
         $b = Get-EseramFile 'DCPY.STS'
-        if ($null -ne $b -and [Text.Encoding]::ASCII.GetString($b) -match "^FDDLINK $Seq (.*?)\s*$") {
+        if ($null -ne $b -and $sjis.GetString($b) -match "^FDDLINK $Seq (.*?)\s*$") {
             $r = $Matches[1]
             if ($r -eq 'BUSY CONFIRM') {
-                if (-not $told) { Write-Host '  MSX の画面で確認してください (RET で書き込み / ESC で中止)' -ForegroundColor Yellow; $told = $true }
+                if (-not $told) { Write-Host '  MSX の画面で確認してください (RET で実行 / ESC で中止)' -ForegroundColor Yellow; $told = $true }
                 $heard = $true; continue          # 確認を待つ (時間切れにしない)
             }
             return $r
@@ -206,7 +208,16 @@ function Invoke-FddLink([int]$Seq, [string]$Request, [int]$FirstTimeoutSec, [int
 function Get-FddError([string]$r, [int]$DskSectors) {
     $w = $r -split ' '
     switch ($w[1]) {
-        'FORMAT' { "FDD のフォーマットが DSK と違います (FDD は $($w[2]) セクタ、DSK は $DskSectors セクタ)。FDD を DSK と同じ形式 (720KB の DSK なら 2DD) でフォーマットしてください" }
+        'FORMAT' { "FDD のフォーマットが DSK と違います (FDD は $($w[2]) セクタ、DSK は $DskSectors セクタ)。FDD を DSK と同じ形式 (720KB の DSK なら 2DD) でフォーマットしてください (.\airdesk.ps1 fdd-format でできます)" }
+        'FMTFAIL' {
+            $why = switch ([int]$w[2]) {
+                { $_ -in 0, 248 } { '書き込み禁止になっています' }
+                { $_ -in 2, 252 } { 'ディスクが入っていません' }
+                default { "エラーの種類 $($w[2])" }
+            }
+            "フォーマットできませんでした ($why)"
+        }
+        'CHOICE' { 'フォーマットの種類の番号が違います (-Choice は 1〜9)' }
         'READ' { "FDD のセクタ $($w[2]) 付近を読めませんでした (ディスクが入っていない・フォーマットされていない・傷んでいる)" }
         'WRITE' { "FDD のセクタ $($w[2]) 付近に書き込めませんでした (書き込み禁止になっていないか、ディスクが傷んでいないか確かめてください)" }
         'NODATA' { 'MSX が DCPY.DAT を見つけられませんでした' }
@@ -280,6 +291,39 @@ switch ($Command.ToLower()) {
         } finally { Remove-EseramFile 'DCPY.DAT' }
         [IO.File]::WriteAllBytes($out, $all.ToArray())
         Write-Host ("{0} に保存しました ({1} バイト、{2:0} 秒)。" -f $out, $all.Length, $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    }
+    'fdd-format' {
+        $seq = Get-NextSeq
+        $r = Invoke-FddLink $seq 'FORMAT 0' 20 60
+        if ($r -notmatch '^CHOICES ?(.*)$') { throw (Get-FddError $r 0) }
+        $choices = @($Matches[1] -split '\|' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($choices.Count -gt 0) {
+            Write-Host 'FDD のフォーマットの種類:'
+            foreach ($c in $choices) { Write-Host "  $c" }
+        }
+        $sel = $Choice
+        if ($sel -eq 0) {
+            if ($choices.Count -le 1) { $sel = 1 }
+            else {
+                $hit = @($choices | Where-Object { $_ -match '(?i)double|2dd|720|2 ?sides?' })
+                if ($hit.Count -eq 1 -and $hit[0] -match '^(\d)') { $sel = [int]$Matches[1] }
+                else { throw 'どの種類でフォーマットするか、-Choice <番号> で指定してください (例: .\airdesk.ps1 fdd-format -Choice 2)' }
+            }
+        }
+        if ($sel -lt 1 -or $sel -gt 9) { throw '-Choice は 1〜9 にしてください' }
+        if ($choices.Count -gt 1 -and -not ($choices | Where-Object { $_ -match "^$sel\D" })) { throw "-Choice $sel は選べません (上の一覧の番号にしてください)" }
+        $label = @($choices | Where-Object { $_ -match "^$sel\D" })
+        Write-Host ("FDD を {0} でフォーマットします" -f $(if ($label) { "「$($label[0])」" } else { "$sel 番" }))
+        $seq = ($seq % 30000) + 1
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $r = Invoke-FddLink $seq "FORMAT $sel" 20 300
+        if ($r -eq 'ABORT') { throw 'MSX で中止しました' }
+        if ($r -ne 'DONE') { throw (Get-FddError $r 0) }
+        $seq = ($seq % 30000) + 1
+        $r = Invoke-FddLink $seq 'INFO' 20 60
+        if ($r -match '^INFO (\d+) (\d+)$') {
+            Write-Host ("フォーマットしました: {0} セクタ ({1}KB、メディア ID {2:X2}h、{3:0} 秒)。" -f [int]$Matches[1], ([int]$Matches[1] / 2), [int]$Matches[2], $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+        } else { Write-Warning ("フォーマットは終わりましたが、確かめのための読み込みに失敗しました: " + (Get-FddError $r 0)) }
     }
     'install' {
         Write-Caution
@@ -361,5 +405,5 @@ switch ($Command.ToLower()) {
             Write-Host ("{0} {1,-8} {2}{3}" -f $mark, $a.Id, $a.Title, $ok)
         }
     }
-    default { throw "知らないコマンドです: $Command (install / add / auto / remove / list / fdd-write / fdd-read)" }
+    default { throw "知らないコマンドです: $Command (install / add / auto / remove / list / fdd-write / fdd-read / fdd-format)" }
 }

@@ -1,6 +1,6 @@
 # Test only: plays the MSX side of FDDLINK.BIN against the mock ESERAMair (REST).
 # The floppy is a file. Stops when FAKE.QUIT appears on the mock, or after 120 s.
-param([int]$Port, [string]$Floppy, [switch]$Refuse)
+param([int]$Port, [string]$Floppy, [switch]$Refuse, [switch]$Protect, [string]$Choices = '1 - 1 side|2 - 2 sides|')
 $ErrorActionPreference = 'Stop'
 $base = "http://localhost:$Port/fat/files"
 function Get-F([string]$n) { try { ,(Invoke-WebRequest "$base/$n" -UseBasicParsing -TimeoutSec 5).Content } catch { $null } }
@@ -40,6 +40,18 @@ while ((Get-Date) -lt $end) {
             $part = New-Object byte[] ($a[2] * 512)
             [Array]::Copy($fl, $a[1] * 512, $part, 0, $part.Length)
             Put-F 'DCPY.DAT' $part
+            Sts $s 'DONE'
+        }
+        'FORMAT' {
+            if ($a[0] -eq 0) { Sts $s "CHOICES $Choices"; break }
+            if ($a[0] -gt 9) { Sts $s 'ERR CHOICE'; break }
+            Sts $s 'BUSY CONFIRM'; Start-Sleep -Milliseconds 600
+            if ($Refuse) { Sts $s 'ABORT'; break }
+            if ($Protect) { Sts $s 'ERR FMTFAIL 0'; break }
+            $n = if ($a[0] -eq 1) { 720 } else { 1440 }
+            $fl = New-Object byte[] ($n * 512)
+            $fl[0x13] = $n -band 255; $fl[0x14] = $n -shr 8; $fl[0x15] = if ($n -eq 720) { 0xF8 } else { 0xF9 }
+            [IO.File]::WriteAllBytes($Floppy, $fl)
             Sts $s 'DONE'
         }
         default { Sts $s 'ERR COMMAND' }

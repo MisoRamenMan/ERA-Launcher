@@ -14,8 +14,11 @@
 ;     WRITE <k> <first> <count> <total>   DCPY.DAT の count セクタを first から FDD に書く
 ;                                 (first = 0 のときは FDD の総セクタ数を確かめ、MSX で確認してから)
 ;     READ  <k> <first> <count>   FDD の first から count セクタを DCPY.DAT に書く
+;     FORMAT <n>                  n = 0: フォーマットの選択肢を返す (CHOICES <文字列>、改行は |)
+;                                 n = 1..9: MSX で確認してから、その形式で FDD をフォーマット
+;                                 (Nextor の _FORMAT。使えなければディスク ROM の DSKFMT を直接呼ぶ)
 ;  MSX -> PC  DCPY.STS  "FDDLINK <seq> <結果>"
-;     DONE / INFO <total> <media> / BUSY CONFIRM / ABORT / ERR <理由> [<数>]
+;     DONE / INFO <total> <media> / CHOICES <文字列> / BUSY CONFIRM / ABORT / ERR <理由> [<数>]
 ;  起動時に残っている DCPY.REQ は実行しない (起動後に来た依頼だけ)。
 ;
 ;  ファイルは DOS1 の FCB の関数で読み書きする (BASIC から起動した環境では
@@ -25,6 +28,8 @@
 ;     CLEAR 200,&H8FFF : BLOAD "FDDLINK.BIN",R
 ; ===========================================================================
 
+RDSLT       equ 000Ch
+CALSLT      equ 001Ch
 CHSNS       equ 009Ch
 CHGET       equ 009Fh
 CHPUT       equ 00A2h
@@ -41,12 +46,16 @@ F_WRBLK     equ 26h
 F_RDBLK     equ 27h
 F_RDABS     equ 2Fh
 F_WRABS     equ 30h
+_FORMAT     equ 67h
 _GDRVR      equ 78h
 _GDLI       equ 79h
 
 BUF         equ 9000h       ; セクタの置き場 (CLEAR 200,&H8FFF で空ける)
 BUFSEC      equ 18          ; 一度に読み書きするセクタ数 (2DD の 1 シリンダ)
 TRIES       equ 3           ; FDD の読み書きの試行回数
+FMTLEN      equ 9216        ; フォーマットの作業領域の大きさ (BUF から)
+D_CHOICE    equ 4019h       ; ディスク ROM: フォーマットの選択肢の文字列
+D_DSKFMT    equ 401Ch       ; ディスク ROM: フォーマット
 
         output "build/FDDLINK.BIN"
         org 0C000h - 7
@@ -127,8 +136,14 @@ main:   ld hl,s_wait
         ld de,c_info
         call streq
         jr z,.i
+        ld hl,cmd
+        ld de,c_format
+        call streq
+        jr z,.f
         ld hl,s_e_cmd
         call sts_err0
+        jr main
+.f:     call cmd_format
         jr main
 .w:     call cmd_write
         jr main
@@ -303,6 +318,181 @@ cmd_read:
 .done:  call fcb_close
         jp sts_done
 
+; ---------------------------------------------------------------------------
+; FORMAT n: n = 0 なら選択肢を返す、1..9 ならその形式で FDD をフォーマット
+cmd_format:
+        ld hl,(arg0)
+        ld a,h
+        or a
+        jr nz,.bad
+        ld a,l
+        cp 10
+        jr c,.n_ok
+.bad:   ld hl,s_e_choice
+        jp sts_err0
+.n_ok:  ld (fmtsel),a
+        or a
+        jp nz,.fmt
+        ; ---- 選択肢を返す
+        ld hl,s_choices
+        call puts
+        call get_choice         ; B = スロット, HL = 文字列 (0 = 選択肢なし)
+        push hl
+        push bc
+        call sts_begin
+        ld hl,s_r_choices
+        call app_str
+        pop bc
+        pop hl
+        ld a,h
+        or l
+        jp z,sts_end
+        ld c,200                ; 長すぎる文字列は切る
+.cl:    call rd_slot
+        or a
+        jp z,sts_end
+        inc hl
+        cp 10
+        jr z,.cn
+        cp 13
+        jr nz,.cp
+        ld a,'|'
+.cp:    call app_chr
+.cn:    dec c
+        jr nz,.cl
+        jp sts_end
+
+        ; ---- フォーマット (MSX で確認してから)
+.fmt:   call sts_begin
+        ld hl,s_r_confirm
+        call app_str
+        call sts_end
+        ld hl,s_fconfirm1
+        call puts
+        ld a,(fdd)
+        add a,'A'
+        call CHPUT
+        ld hl,s_fconfirm2
+        call puts
+        call KILBUF
+.key:   call CHGET
+        cp 13
+        jr z,.go
+        cp 27
+        jr nz,.key
+        jp sts_abort
+.go:    ld hl,s_formatting
+        call puts
+        call get_choice         ; どちらの方法を使うか決める (fmtnx)
+        call disk_prep
+        ld a,(fmtnx)
+        or a
+        jr z,.rom
+        ; Nextor の _FORMAT
+        ld a,(fdd)
+        inc a
+        ld b,a                  ; 1 = A:
+        ld a,(fmtsel)
+        ld hl,BUF
+        ld de,FMTLEN
+        ld c,_FORMAT
+        call BDOS
+        or a
+        jr nz,.fail
+        ld a,(errflag)
+        or a
+        jr z,.ok
+        ld a,(errcode)
+        jr .fail
+        ; ディスク ROM の DSKFMT を直接呼ぶ (Cy = 失敗、A = エラーの種類)
+.rom:   ld a,(fdd_slot)
+        ld h,a
+        ld l,0
+        push hl
+        pop iy
+        ld ix,D_DSKFMT
+        ld a,(fdd_rel)
+        ld d,a
+        ld a,(fmtsel)
+        ld hl,BUF
+        ld bc,FMTLEN
+        call CALSLT
+        ei
+        jr c,.fail
+.ok:    jp sts_done
+.fail:  ld (errcode),a
+        call sts_begin
+        ld hl,s_r_fmtfail
+        call app_str
+        ld a,(errcode)
+        ld l,a
+        ld h,0
+        call app_num
+        call sts_end
+        ld hl,s_fmtfail
+        jp show_err
+
+; フォーマットの選択肢を調べる: B = 文字列のスロット, HL = 文字列のアドレス (0 = 選択肢なし)
+;  Nextor の _FORMAT で取れたら fmtnx = 1、取れなければディスク ROM の CHOICE を呼んで fmtnx = 0
+get_choice:
+        xor a
+        ld (fmtnx),a
+        ld a,(fdd)
+        inc a
+        ld b,a
+        xor a
+        ld c,_FORMAT
+        call BDOS
+        or a
+        jr nz,.rom
+        ld a,h
+        or l
+        jr z,.rom
+        ; それらしい文字列か確かめる (先頭が '1'、CR、LF のどれか)
+        push hl
+        push bc
+        call rd_slot
+        pop bc
+        pop hl
+        cp '1'
+        jr z,.nx
+        cp 13
+        jr z,.nx
+        cp 10
+        jr nz,.rom
+.nx:    ld a,1
+        ld (fmtnx),a
+        ret
+.rom:   ld a,(fdd_slot)
+        ld h,a
+        ld l,0
+        push hl
+        pop iy
+        ld ix,D_CHOICE
+        call CALSLT
+        ei
+        ld a,(fdd_slot)
+        ld b,a
+        ret
+
+; スロット B のアドレス HL の 1 バイトを A に (BC, HL はそのまま)
+rd_slot:
+        ld a,h
+        cp 0C0h
+        jr c,.slt
+        ld a,(hl)               ; ページ 3 は今の RAM
+        ret
+.slt:   push bc
+        push de
+        push hl
+        ld a,b
+        call RDSLT
+        ei
+        pop hl
+        pop de
+        pop bc
+        ret
+
 ; ---- 転送の共通部分
 ;  開いた DCPY.DAT をレコード長 512 にし、cursec = first, left = count
 xfer_init:
@@ -455,7 +645,8 @@ read_req:
         djnz .c
 .cend:  xor a
         ld (de),a
-        call parse_num          ; k (使わない)
+        call parse_num          ; WRITE / READ では k (使わない)、FORMAT では n
+        ld (arg0),de
         call parse_num
         ld (arg1),de
         call parse_num
@@ -727,7 +918,10 @@ find_fdd:
         cp 1
         jr nz,.n
         ld a,(gbuf + 1)
+        ld (fdd_slot),a
         ld d,a
+        ld a,(gbuf + 3)
+        ld (fdd_rel),a          ; ドライバの中でのドライブ番号
         ld a,(gbuf + 2)
         ld e,a
         xor a
@@ -775,6 +969,10 @@ c_magic:    db "FDDLINK ", 0
 c_write:    db "WRITE", 0
 c_read:     db "READ", 0
 c_info:     db "INFO", 0
+c_format:   db "FORMAT", 0
+s_r_choices: db "CHOICES ", 0
+s_r_fmtfail: db "ERR FMTFAIL ", 0
+s_e_choice: db "CHOICE", 0
 s_r_done:   db "DONE", 0
 s_r_abort:  db "ABORT", 0
 s_r_err:    db "ERR ", 0
@@ -808,6 +1006,13 @@ s_sector:   db "sector ", 0
 s_done:     db 13, 10, "ｵﾜﾘﾏｼﾀ", 13, 10, 0
 s_aborted:  db 13, 10, "ﾁｭｳｼｼﾏｼﾀ", 13, 10, 0
 s_badfmt:   db "FDD ﾉ ﾌｫｰﾏｯﾄｶﾞ DSK ﾄ ﾁｶﾞｲﾏｽ", 13, 10, 0
+s_fconfirm1: db 13, 10, "FDD ", 0
+s_fconfirm2: db ": ｦ ﾌｫｰﾏｯﾄ ｼﾏｽ", 13, 10
+            db "FDD ﾉ ﾅｶﾐﾊ ｽﾍﾞﾃ ｷｴﾏｽ", 13, 10
+            db "RET: ﾌｫｰﾏｯﾄ   ESC: ﾁｭｳｼ", 13, 10, 0
+s_choices:  db "ﾌｫｰﾏｯﾄﾉ ｼｭﾙｲｦ ｼﾗﾍﾞﾃｲﾏｽ", 13, 10, 0
+s_formatting: db "ﾌｫｰﾏｯﾄ ｼﾃｲﾏｽ  (1ﾌﾟﾝ ﾎﾄﾞ)", 13, 10, 0
+s_fmtfail:  db "ﾌｫｰﾏｯﾄ ﾃﾞｷﾏｾﾝﾃﾞｼﾀ", 0
 s_error:    db 13, 10, "ｴﾗｰ: ", 0
 s_crlf:     db 13, 10, 0
 
@@ -818,6 +1023,7 @@ save_sp:    dw 0
 old_diskve: dw 0
 seq:        dw 0
 lastseq:    dw 0
+arg0:       dw 0
 arg1:       dw 0
 arg2:       dw 0
 arg3:       dw 0
@@ -827,13 +1033,17 @@ stsp:       dw 0
 curdrv:     db 0
 fdd:        db 0
 letter:     db 0
+fdd_slot:   db 0
+fdd_rel:    db 0
+fmtsel:     db 0
+fmtnx:      db 0
 nsec:       db 0
 errflag:    db 0
 errcode:    db 0
 cmd:        ds 8
 numbuf:     ds 8
 reqbuf:     ds 64
-stsbuf:     ds 64
+stsbuf:     ds 256
 gbuf:       ds 64
 fcb:        ds 37
             assert $ < 0DE00h, "work area too close to Disk BASIC HIMEM"

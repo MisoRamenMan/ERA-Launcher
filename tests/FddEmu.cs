@@ -1,6 +1,7 @@
 // FDDLINK.BIN を Z80 エミュレータで動かし、PC 側の役もこのプログラムがやって確かめる。
 //  usage: FddEmu.exe <FDDLINK.BIN>
-//  BIOS (CHPUT / CHSNS / CHGET / KILBUF)、BDOS (FCB のファイル、絶対セクタ、Nextor の _GDLI / _GDRVR) をまねる。
+//  BIOS (CHPUT / CHSNS / CHGET / KILBUF / RDSLT / CALSLT)、BDOS (FCB のファイル、絶対セクタ、Nextor の _GDLI / _GDRVR / _FORMAT) をまねる。
+//  ディスク ROM の CHOICE (4019h) / DSKFMT (401Ch) は CALSLT で呼ばれたときにまねる。
 //  ESERAMair = A: (Nextor のドライバ)、内蔵 FDD = B: (MSX-DOS のドライバ、スロット 3-2)。
 using System;
 using System.Collections.Generic;
@@ -15,6 +16,10 @@ public static class FddEmu
     static byte[] floppy;               // null = ディスクなし
     static int badSector = -1;          // このセクタを含む読み書きはエラー
     static bool fddIsNextor;            // true なら FDD が見つからない構成
+    static bool noNextorFormat;         // true なら _FORMAT で選択肢が取れない (ディスク ROM を直接呼ぶ)
+    static bool writeProtect;
+    static string formatPath;           // 最後のフォーマットの方法 ("NEXTOR" / "DSKFMT")
+    static byte[] choiceStr = Encoding.ASCII.GetBytes("1 - 1 side\r\n2 - 2 sides\r\n\0");
     static int dta;
     static List<byte> console;
     static Queue<byte> keys;
@@ -74,6 +79,23 @@ public static class FddEmu
             case 0x0156: keys.Clear(); break;                       // KILBUF
             case 0x009C:                                            // CHSNS: キーがなければ Z
                 if (keys.Count > 0) cpu.F &= 0xBF; else cpu.F |= 0x40;
+                break;
+            case 0x000C:                                            // RDSLT (A = スロット, HL = アドレス)
+                if (cpu.A != 0x8B || cpu.HL < 0x7F00 || cpu.HL >= 0x7F00 + choiceStr.Length) throw new Exception("想定外の RDSLT " + cpu.A.ToString("X2") + ":" + cpu.HL.ToString("X4"));
+                cpu.A = choiceStr[cpu.HL - 0x7F00];
+                break;
+            case 0x001C:                                            // CALSLT (IY の上位 = スロット, IX = アドレス)
+                if (cpu.IY >> 8 != 0x8B) throw new Exception("CALSLT のスロットが FDD ではない: " + cpu.IY.ToString("X4"));
+                if (cpu.IX == 0x4019) cpu.HL = 0x7F00;              // CHOICE
+                else if (cpu.IX == 0x401C)                          // DSKFMT (A = 選択, D = ドライブ, HL / BC = 作業領域)
+                {
+                    if (cpu.D != 0) throw new Exception("DSKFMT のドライブ番号: " + cpu.D);
+                    CheckWork(cpu.HL, cpu.BC);
+                    int err = Format(cpu.A);
+                    formatPath = "DSKFMT";
+                    if (err < 0) cpu.F &= 0xFE; else { cpu.F |= 0x01; cpu.A = (byte)err; }
+                }
+                else throw new Exception("想定外の CALSLT " + cpu.IX.ToString("X4"));
                 break;
             case 0x009F:                                            // CHGET
                 if (keys.Count == 0) { blocked = true; return true; }   // キーが来るまでここで止める
@@ -160,7 +182,7 @@ public static class FddEmu
                     int hl = cpu.HL;
                     for (int i = 0; i < 64; i++) cpu.Mem[hl + i] = 0;
                     if (cpu.A == 0) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x01; cpu.Mem[hl + 2] = 0xFF; }
-                    if (cpu.A == 1) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x8B; cpu.Mem[hl + 2] = 0xFF; }
+                    if (cpu.A == 1) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x8B; cpu.Mem[hl + 2] = 0xFF; cpu.Mem[hl + 3] = 0; }
                     cpu.A = 0;
                     break;
                 }
@@ -174,8 +196,48 @@ public static class FddEmu
                     cpu.A = 0;
                     break;
                 }
+            case 0x67:                                              // _FORMAT (B = ドライブ 1 = A:, A = 0: 選択肢 / 1..9: フォーマット)
+                {
+                    if (cpu.B != 2) throw new Exception("_FORMAT のドライブが FDD (B:) ではない: " + cpu.B);
+                    if (cpu.A == 0)
+                    {
+                        if (noNextorFormat) { cpu.HL = 0; cpu.B = 0; }
+                        else { cpu.B = 0x8B; cpu.HL = 0x7F00; }
+                        cpu.A = 0;
+                        break;
+                    }
+                    if (noNextorFormat) throw new Exception("選択肢が取れないのに _FORMAT でフォーマットした");
+                    CheckWork(cpu.HL, cpu.DE);
+                    int err = Format(cpu.A);
+                    formatPath = "NEXTOR";
+                    cpu.A = (byte)(err < 0 ? 0 : err == 0 ? 0xF8 : err == 2 ? 0xFC : 0xFE);
+                    break;
+                }
             default: throw new Exception("想定外の BDOS " + cpu.C.ToString("X2"));
         }
+    }
+
+    static void CheckWork(int addr, int len)
+    {
+        if (addr < 0x8000 || addr + len > 0xC000 || len < 4096) throw new Exception("フォーマットの作業領域がおかしい: " + addr.ToString("X4") + " " + len);
+    }
+
+    // フォーマット: -1 = 成功、0 以上 = ディスク ROM のエラーの種類 (0 = 書き込み禁止, 2 = ディスクなし)
+    static int Format(int choice)
+    {
+        if (floppy == null) return 2;
+        if (writeProtect) return 0;
+        if (choice == 1) floppy = MakeBlank(720, 0xF8);
+        else if (choice == 2) floppy = MakeBlank(1440, 0xF9);
+        else return 12;
+        return -1;
+    }
+
+    static byte[] MakeBlank(int total, byte media)
+    {
+        var d = new byte[total * 512];
+        d[0x13] = (byte)total; d[0x14] = (byte)(total >> 8); d[0x15] = media;
+        return d;
     }
 
     // DISKVE が指すルーチンを呼ぶ (C = エラーの種類)。戻ってきたら BDOS の呼び出し元へ
@@ -198,6 +260,20 @@ public static class FddEmu
     }
 
     static string Sts() { byte[] b; return files.TryGetValue("DCPY.STS", out b) ? Encoding.ASCII.GetString(b) : null; }
+    // PC の役: FORMAT n を送る。確認には key で答える
+    static string FormatReq(int n, byte key)
+    {
+        seq++;
+        Req("FDDLINK " + seq + " FORMAT " + n);
+        Run(70);
+        if (Sts() == "FDDLINK " + seq + " BUSY CONFIRM\r\n")
+        {
+            keys.Enqueue(key);
+            Run(70);
+        }
+        return Sts();
+    }
+
     static string Screen() { return sjis.GetString(console.ToArray()); }
     static void Req(string s) { files["DCPY.REQ"] = Encoding.ASCII.GetBytes(s + "\r\n"); }
 
@@ -312,8 +388,53 @@ public static class FddEmu
         seq++; Req("FDDLINK " + seq + " WRITE 1 288 288 1440"); Run(70);
         Check(Sts() == "FDDLINK " + seq + " ERR NODATA\r\n", "NODATA: " + Sts());
 
+        Console.WriteLine("--- FORMAT: 選択肢 (Nextor の _FORMAT)");
+        floppy = MakeDisk(720, 0xF8, 11);
+        r = FormatReq(0, 0);
+        Check(r == "FDDLINK " + seq + " CHOICES 1 - 1 side|2 - 2 sides|\r\n", "選択肢を返す: " + r);
+
+        Console.WriteLine("--- FORMAT 2 (Nextor の _FORMAT)");
+        formatPath = null;
+        r = FormatReq(2, 13);
+        Check(r == "FDDLINK " + seq + " DONE\r\n", "フォーマットした: " + r);
+        Check(formatPath == "NEXTOR", "_FORMAT を使う: " + formatPath);
+        Check(Screen().Contains("ﾌｫｰﾏｯﾄ ｼﾏｽ"), "MSX で確認する");
+        seq++; Req("FDDLINK " + seq + " INFO"); Run(70);
+        Check(Sts() == "FDDLINK " + seq + " INFO 1440 249\r\n", "2DD になった: " + Sts());
+
+        Console.WriteLine("--- FORMAT で ESC");
+        before = (byte[])floppy.Clone();
+        formatPath = null;
+        r = FormatReq(1, 27);
+        Check(r == "FDDLINK " + seq + " ABORT\r\n", "中止を返す: " + r);
+        Check(formatPath == null && floppy.SequenceEqual(before), "フォーマットしない");
+
+        Console.WriteLine("--- FORMAT: 書き込み禁止 (Nextor)");
+        writeProtect = true;
+        r = FormatReq(2, 13);
+        Check(r == "FDDLINK " + seq + " ERR FMTFAIL 248\r\n", "FMTFAIL: " + r);
+        writeProtect = false;
+
+        Console.WriteLine("--- FORMAT: _FORMAT で選択肢が取れない構成 (ディスク ROM)");
+        noNextorFormat = true;
+        r = FormatReq(0, 0);
+        Check(r == "FDDLINK " + seq + " CHOICES 1 - 1 side|2 - 2 sides|\r\n", "ディスク ROM から選択肢: " + r);
+        formatPath = null;
+        r = FormatReq(1, 13);
+        Check(r == "FDDLINK " + seq + " DONE\r\n" && formatPath == "DSKFMT", "DSKFMT でフォーマット: " + r + " " + formatPath);
+        Check(floppy.Length == 720 * 512 && floppy[0x15] == 0xF8, "1DD になった");
+        writeProtect = true;
+        r = FormatReq(2, 13);
+        Check(r == "FDDLINK " + seq + " ERR FMTFAIL 0\r\n", "書き込み禁止: " + r);
+        writeProtect = false;
+        noNextorFormat = false;
+
+        Console.WriteLine("--- FORMAT: 選択の番号がおかしい");
+        r = FormatReq(10, 13);
+        Check(r == "FDDLINK " + seq + " ERR CHOICE\r\n", "CHOICE: " + r);
+
         Console.WriteLine("--- 知らない命令");
-        seq++; Req("FDDLINK " + seq + " FORMAT"); Run(70);
+        seq++; Req("FDDLINK " + seq + " ERASE"); Run(70);
         Check(Sts() == "FDDLINK " + seq + " ERR COMMAND\r\n", "COMMAND: " + Sts());
 
         Console.WriteLine("--- ESC で終了");
