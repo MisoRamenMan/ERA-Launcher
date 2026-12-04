@@ -107,11 +107,60 @@ try {
     # 本物のアプリ定義 (各アプリがビルド済みのとき)
     $out = AD add (Join-Path $root 'apps\*.ini')
     $cat = Text (Dump) 'AIRDESK.CAT'
-    Check ($cat -match 'AIRFRAME,' -and $cat -match 'AIRDECK,' -and $cat -match 'KEYCHK,') "add apps\*.ini: 3 つのアプリ $(if ($cat -notmatch 'KEYCHK,') { $out })"
+    Check ($cat -match 'AIRFRAME,' -and $cat -match 'AIRDECK,' -and $cat -match 'KEYCHK,' -and $cat -match 'FDDLINK,') "add apps\*.ini: 本物のアプリ $(if ($cat -notmatch 'FDDLINK,') { $out })"
+
+    # ---- FDD リンク (MSX 側は tests\fake-msx.ps1 がまねる)
+    function New-Disk([int]$total, [int]$seed) {
+        $d = New-Object byte[] ($total * 512); (New-Object Random $seed).NextBytes($d)
+        $d[0x13] = $total -band 255; $d[0x14] = $total -shr 8; $d[0x15] = 0xF9; ,$d
+    }
+    function Start-FakeMsx([string]$fl, [switch]$Refuse) {
+        $null = Invoke-WebRequest "http://localhost:$port/fat/files/FAKE.QUIT" -Method Delete -UseBasicParsing
+        Start-Job -ScriptBlock { param($p, $s, $f, $r) & $s -Port $p -Floppy $f -Refuse:$r } -ArgumentList $port, (Join-Path $PSScriptRoot 'fake-msx.ps1'), $fl, ([bool]$Refuse)
+    }
+    function Stop-FakeMsx($j) { Put 'FAKE.QUIT' ([byte[]](1)); Wait-Job $j -Timeout 10 | Out-Null; Remove-Job $j -Force }
+    $floppy = Join-Path $tmp 'floppy.img'
+    $dskPath = Join-Path $tmp 'game.dsk'
+    $dsk = New-Disk 1440 11
+    [IO.File]::WriteAllBytes($dskPath, $dsk)
+    [IO.File]::WriteAllBytes($floppy, (New-Disk 1440 12))
+    $fake = Start-FakeMsx $floppy
+    Start-Sleep -Milliseconds 800
+    $out = AD fdd-write $dskPath -PollMs 150
+    Check ($out -match '書き込みました' -and ([IO.File]::ReadAllBytes($floppy) -join ',') -eq ($dsk -join ',')) "fdd-write: FDD が DSK と同じになる $(if ($out -notmatch '書き込みました') { $out })"
+    Check ($out -match '確認してください') 'fdd-write: MSX での確認を知らせる'
+    Check ($null -eq (FileBytes (Dump) 'DCPY.DAT')) 'fdd-write: 終わったら DCPY.DAT を消す'
+    $readPath = Join-Path $tmp 'back.dsk'
+    $out = AD fdd-read $readPath -PollMs 150
+    Check ((Test-Path $readPath) -and ([IO.File]::ReadAllBytes($readPath) -join ',') -eq ($dsk -join ',')) "fdd-read: 吸い出した DSK が FDD と同じ $(if (-not (Test-Path $readPath)) { $out })"
+    $out = AD fdd-read $readPath -PollMs 150
+    Check ($out -match '-Force') 'fdd-read: 既にあるファイルは上書きしない'
+    [IO.File]::WriteAllBytes($floppy, (New-Disk 720 13))
+    $out = AD fdd-write $dskPath -PollMs 150
+    Check ($out -match 'フォーマットが DSK と違います') 'fdd-write: フォーマット違いを伝える'
+    Stop-FakeMsx $fake
+    $fake = Start-FakeMsx $floppy -Refuse
+    Start-Sleep -Milliseconds 800
+    [IO.File]::WriteAllBytes($floppy, (New-Disk 1440 14))
+    $out = AD fdd-write $dskPath -PollMs 150
+    Check ($out -match 'MSX で中止しました') 'fdd-write: MSX で中止したとき'
+    Stop-FakeMsx $fake
+    [IO.File]::WriteAllBytes((Join-Path $tmp 'bad.dsk'), [byte[]](1..100))
+    $out = AD fdd-write (Join-Path $tmp 'bad.dsk')
+    Check ($out -match '512 バイト単位') 'fdd-write: 大きさがおかしい DSK は断る'
 } finally {
     try { $null = Invoke-WebRequest "http://localhost:$port/__quit" -UseBasicParsing -TimeoutSec 2 } catch { }
     Stop-Job $mock -ErrorAction SilentlyContinue; Remove-Job $mock -Force -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
 }
+Write-Host '[FDDLINK.BIN を Z80 エミュレータで]'
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\FddEmu.exe" "$root\tests\Z80.cs" "$root\tests\FddEmu.cs"
+if ($LASTEXITCODE -ne 0) { Check $false 'FddEmu.exe のビルド' }
+else {
+    & "$root\build\FddEmu.exe" "$root\build\FDDLINK.BIN"
+    Check ($LASTEXITCODE -eq 0) 'FDDLINK.BIN のエミュレータテスト'
+}
+
 if ($fail) { Write-Host "$fail 件失敗" -ForegroundColor Red; exit 1 }
 Write-Host 'すべて成功' -ForegroundColor Green

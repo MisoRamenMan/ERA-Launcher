@@ -38,6 +38,24 @@ MSX はアプリ棚のメニュー画面か、BASIC の `Ok` で止めておい�
 
 ESERAMair のアドレスは既定で `eseram.local` です。違うときは `-HostName 192.168.1.23` を付けるか、環境変数 `AIRDESK_HOST` に設定します。
 
+## DSK イメージと実 FDD（FDD リンク）
+
+MSX でアプリ棚の「FDD ﾘﾝｸ」を起動しておき、PC で次を実行します。FDD は自動で見つけます（Nextor ではないディスクドライバのドライブ。ドライブ文字は使いません）。
+
+```powershell
+.\airdesk.ps1 fdd-read backup.dsk
+```
+
+実 FDD を DSK イメージに吸い出します（720KB / 360KB）。
+
+```powershell
+.\airdesk.ps1 fdd-write game.dsk
+```
+
+DSK イメージを実 FDD に書き込みます。MSX の画面で確認（RET）してから書き込みます。FDD はあらかじめ DSK と同じ形式（720KB の DSK なら 2DD）でフォーマットしておいてください（違うときは止まります）。
+
+ESERAMair の空きに 720KB を丸ごと置かなくて済むよう、`DCPY.DAT`（144KB）でやり取りしながら少しずつ進めます。
+
 ## MSX 側の操作
 
 | キー | 動作 |

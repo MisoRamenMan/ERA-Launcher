@@ -1,13 +1,28 @@
-﻿# ビルド: build\DRIVES.BIN (ドライブ確認ツール)
-#  -Test を付けると、続けて tests\run-tests.ps1 も実行する
+﻿# ビルド: build\DRIVES.BIN (ドライブ確認ツール), build\FDDLINK.BIN (DSK <-> FDD)
+#  ソースの文字列に書いた半角カナは、MSX の文字コード (Shift_JIS の 1 バイト文字と同じ) に変換してからアセンブルする
+#  -Test を付けると、続けてテスト (tests\run-tests.ps1) も実行する
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build | Out-Null
+$sjis = [Text.Encoding]::GetEncoding(932)
 
-& .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war --lst=build/drives.lst --sym=build/drives.sym src/drives.asm
-if ($LASTEXITCODE -ne 0) { throw 'assemble failed' }
-Write-Host ("DRIVES.BIN {0} バイト" -f (Get-Item build\DRIVES.BIN).Length)
+foreach ($name in 'drives', 'fddlink') {
+    $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$name.asm"), [Text.Encoding]::UTF8)
+    # 文字列 ("...") の中に全角文字があったら止める (MSX では 1 バイトずつ表示するため)
+    $n = 0
+    foreach ($line in $src -split "`n") {
+        $n++
+        foreach ($m in [regex]::Matches(($line -replace ';.*$', ''), '"[^"]*"')) {
+            if ($sjis.GetByteCount($m.Value) -ne $m.Value.Length) { throw "src\$name.asm の $n 行目: 文字列に全角文字があります: $($m.Value)" }
+        }
+    }
+    $tmp = "build/$name.sjis.asm"
+    [IO.File]::WriteAllBytes($tmp, $sjis.GetBytes($src))
+    & .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war "--lst=build/$name.lst" "--sym=build/$name.sym" $tmp
+    if ($LASTEXITCODE -ne 0) { throw "assemble failed: $name" }
+}
+foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
 
 if ($Test) {
     & (Join-Path $PSScriptRoot 'tests\run-tests.ps1')

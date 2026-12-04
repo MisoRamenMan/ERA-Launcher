@@ -7,6 +7,9 @@
     .\airdesk.ps1 auto AIRFRAME [-Wait 3] 電源 ON で自動起動するアプリ (off で自動起動しない)
     .\airdesk.ps1 remove AIRFRAME         棚から外す (アプリのファイルは残す)
     .\airdesk.ps1 list                    棚の中身を表示
+    .\airdesk.ps1 fdd-write game.dsk      DSK イメージを MSX の実 FDD に書き込む
+    .\airdesk.ps1 fdd-read  backup.dsk    MSX の実 FDD を DSK イメージに吸い出す
+                                          (どちらも MSX でアプリ棚の「FDD ﾘﾝｸ」を起動しておく)
 
   共通: -HostName (既定 eseram.local。環境変数 AIRDESK_HOST でも指定可) -Port (既定 8080)
 
@@ -19,7 +22,8 @@ param(
     [string]$HostName = $(if ($env:AIRDESK_HOST) { $env:AIRDESK_HOST } else { 'eseram.local' }),
     [int]$Port = 8080,
     [int]$Wait = -1,
-    [switch]$Force
+    [switch]$Force,
+    [int]$PollMs = 2000          # FDD リンク: MSX の返事を見る間隔
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -57,10 +61,10 @@ function Get-EseramFile([string]$Name) {
     if ($r.Status -eq 404) { return $null }
     throw "$Name を読めませんでした (HTTP $($r.Status))"
 }
-function Send-EseramFile([string]$Name, [byte[]]$Data) {
+function Send-EseramFile([string]$Name, [byte[]]$Data, [switch]$Quiet) {
     $r = Invoke-Eseram 'POST' "/fat/files/$Name" $Data
     if ($r.Status -lt 200 -or $r.Status -ge 300) { throw "$Name の書き込みに失敗しました (HTTP $($r.Status)): $([Text.Encoding]::UTF8.GetString($r.Bytes))" }
-    Write-Host "  書き込みました: $Name ($($Data.Length) バイト)"
+    if (-not $Quiet) { Write-Host "  書き込みました: $Name ($($Data.Length) バイト)" }
 }
 function Remove-EseramFile([string]$Name) { [void](Invoke-Eseram 'DELETE' "/fat/files/$Name" $null) }
 function Get-EseramStatus {
@@ -166,7 +170,117 @@ function Read-SourceBasic([string]$Name) { [IO.File]::ReadAllText((Join-Path $ro
 
 function Write-Caution { Write-Host "MSX はアプリ棚のメニュー画面か BASIC の Ok で止めておいてください (ディスク読み込み中に書き込むと ESERAMair が止まることがあります)。" -ForegroundColor Yellow }
 
+# ---- FDD リンク (MSX 側は FDDLINK.BIN) ----
+#  PC -> MSX: DCPY.REQ "FDDLINK <seq> INFO | WRITE <k> <first> <count> <total> | READ <k> <first> <count>"
+#  MSX -> PC: DCPY.STS "FDDLINK <seq> DONE | INFO <total> <media> | BUSY CONFIRM | ABORT | ERR <理由> ..."
+#  DSK は DCPY.DAT で 288 セクタ (144KB) ずつやり取りする (ESERAMair の空きに 720KB を置かなくて済むように)
+$chunkSec = 288
+function Get-NextSeq {
+    $b = Get-EseramFile 'DCPY.REQ'
+    if ($null -ne $b -and [Text.Encoding]::ASCII.GetString($b) -match '^FDDLINK (\d+)') { return ([int]$Matches[1] % 30000) + 1 }
+    1
+}
+# 依頼を書いて、同じ番号の返事が来るまで待つ。返事 (DONE などの部分) を返す
+function Invoke-FddLink([int]$Seq, [string]$Request, [int]$FirstTimeoutSec, [int]$TimeoutSec) {
+    Send-EseramFile 'DCPY.REQ' ([Text.Encoding]::ASCII.GetBytes("FDDLINK $Seq $Request`r`n")) -Quiet
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $heard = $false; $told = $false
+    while ($true) {
+        Start-Sleep -Milliseconds $PollMs
+        $b = Get-EseramFile 'DCPY.STS'
+        if ($null -ne $b -and [Text.Encoding]::ASCII.GetString($b) -match "^FDDLINK $Seq (.*?)\s*$") {
+            $r = $Matches[1]
+            if ($r -eq 'BUSY CONFIRM') {
+                if (-not $told) { Write-Host '  MSX の画面で確認してください (RET で書き込み / ESC で中止)' -ForegroundColor Yellow; $told = $true }
+                $heard = $true; continue          # 確認を待つ (時間切れにしない)
+            }
+            return $r
+        }
+        $limit = if ($heard) { $TimeoutSec } else { $FirstTimeoutSec }
+        if ($sw.Elapsed.TotalSeconds -gt $limit) {
+            if ($heard) { throw "MSX から返事がありません ($limit 秒)。MSX の画面を確かめてください" }
+            throw "MSX が応答しません。MSX でアプリ棚の「FDD ﾘﾝｸ」を起動してから、もう一度実行してください"
+        }
+    }
+}
+function Get-FddError([string]$r, [int]$DskSectors) {
+    $w = $r -split ' '
+    switch ($w[1]) {
+        'FORMAT' { "FDD のフォーマットが DSK と違います (FDD は $($w[2]) セクタ、DSK は $DskSectors セクタ)。FDD を DSK と同じ形式 (720KB の DSK なら 2DD) でフォーマットしてください" }
+        'READ' { "FDD のセクタ $($w[2]) 付近を読めませんでした (ディスクが入っていない・フォーマットされていない・傷んでいる)" }
+        'WRITE' { "FDD のセクタ $($w[2]) 付近に書き込めませんでした (書き込み禁止になっていないか、ディスクが傷んでいないか確かめてください)" }
+        'NODATA' { 'MSX が DCPY.DAT を見つけられませんでした' }
+        'SHORT' { 'DCPY.DAT が途中で切れていました' }
+        'CREATE' { 'MSX が ESERAMair に DCPY.DAT を作れませんでした' }
+        'FULL' { 'ESERAMair の空きが足りず、MSX が DCPY.DAT を書けませんでした' }
+        'COMMAND' { 'MSX 側の FDDLINK.BIN が古いようです (.\airdesk.ps1 add apps\fddlink.ini で入れ直してください)' }
+        default { "MSX でエラー: $r" }
+    }
+}
+function Test-ChunkSpace {
+    $free = [long](Get-EseramStatus).free_size + (Get-EseramSize 'DCPY.DAT')
+    $need = $chunkSec * 512 + 32KB
+    if ($free -lt $need) { throw "ESERAMair の空きが足りません (必要 $([int]($need / 1KB))KB / 空き $([int]($free / 1KB))KB)。不要なファイルを消してください" }
+}
+
 switch ($Command.ToLower()) {
+    'fdd-write' {
+        if (-not $Items) { throw '書き込む DSK ファイルを指定してください (例: .\airdesk.ps1 fdd-write game.dsk)' }
+        $dsk = [IO.File]::ReadAllBytes((Resolve-Path $Items[0]).Path)
+        if ($dsk.Length -eq 0 -or $dsk.Length % 512 -ne 0) { throw "DSK の大きさが 512 バイト単位ではありません ($($dsk.Length) バイト)" }
+        $total = $dsk.Length / 512
+        $bpb = [BitConverter]::ToUInt16($dsk, 0x13)
+        if ($bpb -ne $total) { Write-Warning "DSK の中の総セクタ数 ($bpb) とファイルの大きさ ($total セクタ) が違います。ファイルの大きさで書き込みます" }
+        Write-Host ("{0}: {1} セクタ ({2}KB) を FDD に書き込みます" -f [IO.Path]::GetFileName($Items[0]), $total, ($total / 2))
+        Test-ChunkSpace
+        $seq = Get-NextSeq
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            for ($k = 0; $k * $chunkSec -lt $total; $k++) {
+                $first = $k * $chunkSec
+                $count = [Math]::Min($chunkSec, $total - $first)
+                $part = New-Object byte[] ($count * 512)
+                [Array]::Copy($dsk, $first * 512, $part, 0, $part.Length)
+                Send-EseramFile 'DCPY.DAT' $part -Quiet
+                $r = Invoke-FddLink $seq "WRITE $k $first $count $total" 20 300
+                if ($r -eq 'ABORT') { throw 'MSX で中止しました' }
+                if ($r -ne 'DONE') { throw (Get-FddError $r $total) }
+                Write-Host ("  {0,4} / {1} セクタ" -f ($first + $count), $total)
+                $seq = ($seq % 30000) + 1
+            }
+        } finally { Remove-EseramFile 'DCPY.DAT' }
+        Write-Host ("書き込みました ({0:0} 秒)。" -f $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    }
+    'fdd-read' {
+        if (-not $Items) { throw '保存する DSK ファイル名を指定してください (例: .\airdesk.ps1 fdd-read backup.dsk)' }
+        $out = if ([IO.Path]::IsPathRooted($Items[0])) { $Items[0] } else { [IO.Path]::GetFullPath((Join-Path (Get-Location) $Items[0])) }
+        if ((Test-Path $out) -and -not $Force) { throw "$out はもうあります。上書きするなら -Force を付けてください" }
+        $seq = Get-NextSeq
+        $r = Invoke-FddLink $seq 'INFO' 20 60
+        if ($r -notmatch '^INFO (\d+) (\d+)$') { throw (Get-FddError $r 0) }
+        $total = [int]$Matches[1]
+        if ($total -le 0 -or $total -gt 65535) { throw "FDD の総セクタ数がおかしいです ($total)" }
+        Write-Host ("FDD: {0} セクタ ({1}KB、メディア ID {2:X2}h) を吸い出します" -f $total, ($total / 2), [int]$Matches[2])
+        Test-ChunkSpace
+        $all = New-Object IO.MemoryStream
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        try {
+            for ($k = 0; $k * $chunkSec -lt $total; $k++) {
+                $seq = ($seq % 30000) + 1
+                $first = $k * $chunkSec
+                $count = [Math]::Min($chunkSec, $total - $first)
+                $r = Invoke-FddLink $seq "READ $k $first $count" 20 300
+                if ($r -eq 'ABORT') { throw 'MSX で中止しました' }
+                if ($r -ne 'DONE') { throw (Get-FddError $r $total) }
+                $part = Get-EseramFile 'DCPY.DAT'
+                if ($null -eq $part -or $part.Length -ne $count * 512) { throw "DCPY.DAT の大きさが違います ($(if ($part) { $part.Length } else { 0 }) バイト、$($count * 512) バイトのはず)" }
+                $all.Write($part, 0, $part.Length)
+                Write-Host ("  {0,4} / {1} セクタ" -f ($first + $count), $total)
+            }
+        } finally { Remove-EseramFile 'DCPY.DAT' }
+        [IO.File]::WriteAllBytes($out, $all.ToArray())
+        Write-Host ("{0} に保存しました ({1} バイト、{2:0} 秒)。" -f $out, $all.Length, $sw.Elapsed.TotalSeconds) -ForegroundColor Green
+    }
     'install' {
         Write-Caution
         $null = Get-EseramStatus
@@ -247,5 +361,5 @@ switch ($Command.ToLower()) {
             Write-Host ("{0} {1,-8} {2}{3}" -f $mark, $a.Id, $a.Title, $ok)
         }
     }
-    default { throw "知らないコマンドです: $Command (install / add / auto / remove / list)" }
+    default { throw "知らないコマンドです: $Command (install / add / auto / remove / list / fdd-write / fdd-read)" }
 }

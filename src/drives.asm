@@ -462,4 +462,4 @@ buf:        ds 64
 fcb:        ds 37               ; start で "DRIVES  TXT" を入れる
 dtab:       ds MAXDRV * TABSZ
 log:        ds LOGMAX
-            assert $ < 0DE00h, "作業領域が Disk BASIC の HIMEM に近すぎる"
+            assert $ < 0DE00h, "work area too close to Disk BASIC HIMEM"
