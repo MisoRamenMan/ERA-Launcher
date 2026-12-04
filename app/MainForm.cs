@@ -223,7 +223,7 @@ public class MainForm : Form
         }
         catch (Exception ex)
         {
-            SetStatus(what + "できませんでした");
+            SetStatus("「" + what + "」ができませんでした");
             Log("エラー: " + ex.Message);
             if (!quiet) MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return false;
