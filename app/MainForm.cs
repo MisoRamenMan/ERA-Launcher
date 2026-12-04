@@ -116,8 +116,10 @@ public class MainForm : Form
 
         var side = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 214, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 0, 0, 0), AutoScroll = true };
         var launch = MakeButton("▶ MSX で起動", (s, e) => LaunchSelected(), 190, 36);
-        launch.Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold); launch.ForeColor = Accent; launch.Margin = new Padding(0, 0, 0, 12);
+        launch.Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold); launch.ForeColor = Accent; launch.Margin = new Padding(0, 0, 0, 6);
         side.Controls.Add(launch);
+        var stop = MakeButton("■ アプリを終わらせる", (s, e) => StopApp(), 190, 30); stop.Margin = new Padding(0, 0, 0, 12);
+        side.Controls.Add(stop);
         side.Controls.Add(MakeButton("アプリを追加…", (s, e) => AddAppsDialog()));
         side.Controls.Add(MakeButton("最新版を書き込む", (s, e) => PushSelected()));
         side.Controls.Add(MakeButton("ランチャーから外す", (s, e) => RemoveSelected()));
@@ -136,7 +138,7 @@ public class MainForm : Form
 
         shelfNote = new Label { Dock = DockStyle.Top, Height = 44, ForeColor = Color.FromArgb(90, 90, 100), Padding = new Padding(0, 0, 0, 6),
             Text = "アプリ定義 (apps\\*.ini) をここにドラッグ＆ドロップすると、ランチャーに登録してファイルを書き込みます。ダブルクリックで最新版を書き込みます。\n" +
-                   "「▶ MSX で起動」は、MSX がランチャーのメニュー画面にいるときに使えます。" };
+                   "「▶ MSX で起動」は、ほかのアプリが動いていれば終わらせてから起動します (PC から終わらせられないアプリは、MSX で ESC などを押して戻してください)。" };
         page.Controls.Add(shelfList);
         page.Controls.Add(side);
         page.Controls.Add(shelfNote);
@@ -163,7 +165,7 @@ public class MainForm : Form
         flow.Controls.Add(f2);
         flow.Controls.Add(new Label { Text = "MSX のディスク ROM が持っている形式 (2DD など) でフォーマットします。1 分ほどかかります。", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 20) });
         var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
-        row.Controls.Add(MakeButton("FDD リンクを終わらせる", (s, e) => QuitFddLink(), 156, 30));
+        row.Controls.Add(MakeButton("FDD リンクを終わらせる", (s, e) => StopApp(), 156, 30));
         row.Controls.Add(new Label { Width = 8 });
         row.Controls.Add(MakeButton("FDD リンクをランチャーに入れる", (s, e) => AddApps(null, true), 156 + 40, 30));
         flow.Controls.Add(row);
@@ -369,13 +371,13 @@ public class MainForm : Form
         }
     }
 
-    async void QuitFddLink()
+    async void StopApp()
     {
-        bool quit = false;
-        if (await RunOp("FDD リンクを終わらせる", c => quit = new FddLink(c) { PollMs = 500, AutoStart = false }.Quit()))
+        string msg = null;
+        Log("MSX で動いているアプリを終わらせます");
+        if (await RunOp("アプリを終わらせる", c => msg = LauncherLink.Stop(c)))
         {
-            string s = quit ? "FDD リンクを終わらせました (MSX はランチャーに戻ります)" : "FDD リンクは動いていませんでした";
-            Log(s); SetStatus(s);
+            Log(msg); SetStatus(msg);
         }
     }
 

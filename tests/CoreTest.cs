@@ -119,6 +119,18 @@ public static class CoreTest
         Check(info != null && info[0] == 1440, "2DD でフォーマット");
         Check(Throws(() => link.Write(new byte[100])).Contains("512 バイト単位"), "大きさがおかしい DSK は断る");
 
+        Console.WriteLine("--- PC からアプリを終わらせる");
+        Check(LauncherLink.Stop(c).Contains("FDD リンクを終わらせました"), "FDD リンクを終わらせる");
+        System.Threading.Thread.Sleep(500);
+        Check(LauncherLink.Stop(c).Contains("動いているアプリはありません"), "ランチャーのメニュー画面なら、そう伝える");
+        Check(LauncherLink.Launch(c, "TEST2", null).Contains("起動しました"), "PC から終わらせられるアプリを起動");
+        var qlog = new List<string>();
+        string q2 = LauncherLink.Launch(c, "TEST2", qlog.Add);
+        Check(q2.Contains("起動しました") && qlog.Any(l => l.Contains("動いていたアプリを終わらせて")), "動いているアプリ (BUSY) を終わらせてから起動する: " + string.Join(" / ", qlog));
+        Check(LauncherLink.Stop(c).Contains("アプリを終わらせました"), "アプリを終わらせる");
+        System.Threading.Thread.Sleep(500);
+        Check(new FddLink(c) { PollMs = 150 }.Read().SequenceEqual(File.ReadAllBytes(floppy)), "ランチャーに戻ったので FDD リンクをまた起動できる");
+
         Console.WriteLine("--- PC から MSX のアプリを起動");
         var llog = new List<string>();
         string lm = LauncherLink.Launch(c, "TEST1", llog.Add);

@@ -653,8 +653,10 @@ public class FddLink
 
 // ---------------------------------------------------------------- ランチャー (MSX の AIRDESK.BAS) への依頼
 //  PC -> MSX: AIRDESK.REQ "AIRDESK <seq> RUN <ID>" (アプリを起動) / "AIRDESK <seq> HOLD <秒>" (しばらく依頼を見ない)
-//  MSX -> PC: AIRDESK.STS "AIRDESK <seq> OK / NOAPP / HOLD / COMMAND"
-//  ランチャーは約 1.5 秒ごとに AIRDESK.REQ を見る (起動したときに残っていた依頼は実行しない)。
+//             / "AIRDESK <seq> QUIT" (動いているアプリを終わらせる)
+//  MSX -> PC: AIRDESK.STS "AIRDESK <seq> OK / NOAPP / HOLD / MENU / COMMAND"
+//  ランチャーは約 1.5 秒ごとに AIRDESK.REQ を見る (起動したときに残っていた依頼は実行しない)。QUIT には MENU と答える。
+//  対応したアプリも同じファイルを見る: QUIT → OK と答えて終わる、HOLD → HOLD と答えて見るのを休む、ほか → BUSY。
 public class LauncherLink
 {
     readonly EseramClient c;
@@ -694,20 +696,41 @@ public class LauncherLink
     // 大きなファイルを書き込む間、ランチャーに依頼を見に行かせない (読み込みと重なると ESERAMair が止まることがあるため)
     public bool Hold(int seconds) { return Ask("HOLD " + Math.Max(1, Math.Min(300, seconds)), 4000) == "HOLD"; }
 
-    // MSX でアプリを起動する。FDD リンクが動いていたら終わらせてから。戻り値は利用者への説明
+    // 動いているアプリに終わってもらう。"OK" (対応したアプリが終わった) / "FDD" (FDD リンクを終わらせた) / "MENU" (ランチャーのメニュー画面) / null (返事なし)
+    public static string QuitApp(EseramClient c)
+    {
+        string r = new LauncherLink(c).Ask("QUIT", 4500);
+        if (r == null && new FddLink(c) { PollMs = 500, AutoStart = false }.Quit()) r = "FDD";
+        return r;
+    }
+
+    // 「アプリを終わらせる」ボタン。戻り値は利用者への説明
+    public static string Stop(EseramClient c)
+    {
+        string r = QuitApp(c);
+        if (r == "OK") return "アプリを終わらせました (MSX はランチャーに戻ります)";
+        if (r == "FDD") return "FDD リンクを終わらせました (MSX はランチャーに戻ります)";
+        if (r == "MENU") return "動いているアプリはありません (MSX はランチャーのメニュー画面です)";
+        if (r == null) throw new Exception("MSX が応答しません。動いているアプリは PC から終わらせられないようです。MSX で ESC などを押して、ランチャーに戻してください");
+        throw new Exception("アプリを終わらせられませんでした (" + r + ")");
+    }
+
+    // MSX でアプリを起動する。ほかのアプリが動いていたら (終わらせられるものなら) 終わらせてから。戻り値は利用者への説明
     public static string Launch(EseramClient c, string id, Action<string> log)
     {
         var l = new LauncherLink(c);
         string r = l.Run(id, 2);
-        if (r == null)
+        if (r == null || r == "BUSY")
         {
-            var f = new FddLink(c) { PollMs = 500, AutoStart = false };
-            if (f.Quit())
+            string q = QuitApp(c);
+            if (q == "OK" || q == "FDD")
             {
-                if (log != null) log("FDD リンクを終わらせて、ランチャーに戻しました");
+                if (log != null) log((q == "FDD" ? "FDD リンク" : "動いていたアプリ") + "を終わらせて、ランチャーに戻しました");
                 Thread.Sleep(2000);
                 r = l.Run(id, 4);
             }
+            else if (q == "MENU") r = l.Run(id, 2);
+            else if (r == "BUSY") r = null;
         }
         if (r == null) throw new Exception("MSX のランチャーが応答しません。MSX をランチャーのメニュー画面にしてから、もう一度やってください (ほかのアプリが動いているときは、ESC などでランチャーに戻してください)");
         if (r == "NOAPP") throw new Exception(id + " はランチャーにありません (MSX の AIRDESK.CAT が古いのかもしれません)");

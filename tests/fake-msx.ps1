@@ -1,6 +1,7 @@
 # Test only: plays the MSX side (FDDLINK.BIN, and the launcher AIRDESK.BAS with -Menu) against the mock ESERAMair (REST).
 # The floppy is a file. Stops when FAKE.QUIT appears on the mock, or after 180 s.
 #  -Menu: start in the launcher. "AIRDESK <seq> RUN FDDLINK" starts the FDD link (writes READY), FDDLINK QUIT goes back.
+#   RUN TEST2 starts an app that answers AIRDESK QUIT; RUN TEST1 starts one that answers nothing.
 param([int]$Port, [string]$Floppy, [switch]$Refuse, [switch]$Protect, [string]$Choices = '1 - 1 side|2 - 2 sides|', [switch]$Menu)
 $ErrorActionPreference = 'Stop'
 $base = "http://localhost:$Port/fat/files"
@@ -19,13 +20,19 @@ $end = (Get-Date).AddSeconds(180)
 while ((Get-Date) -lt $end) {
     if (Get-F 'FAKE.QUIT') { break }
     Start-Sleep -Milliseconds 100
-    if ($state -eq 'menu') {
+    if ($state -in 'menu', 'qapp') {
         $r = Get-F 'AIRDESK.REQ'
         if (-not $r -or [Text.Encoding]::ASCII.GetString($r).Trim() -notmatch '^AIRDESK (\d+) (\w+) ?(.*)$') { continue }
         $s = [int]$Matches[1]; $cmd = $Matches[2]; $arg = $Matches[3]
         if ($s -eq $mlast) { continue }
         $mlast = $s
-        $ans = switch ($cmd) { 'HOLD' { 'HOLD' } 'RUN' { if ($arg -in 'FDDLINK', 'TEST1') { 'OK' } else { 'NOAPP' } } default { 'COMMAND' } }
+        if ($state -eq 'qapp') {                    # an app that supports QUIT from the PC
+            $ans = switch ($cmd) { 'QUIT' { 'OK' } 'HOLD' { 'HOLD' } default { 'BUSY' } }
+            Put-F 'AIRDESK.STS' ([Text.Encoding]::ASCII.GetBytes("AIRDESK $s $ans`r`n" + [char]0x1A))
+            if ($ans -eq 'OK') { Start-Sleep -Milliseconds 500; $mlast = Seq-Of 'AIRDESK.REQ' 'AIRDESK'; $state = 'menu' }
+            continue
+        }
+        $ans = switch ($cmd) { 'HOLD' { 'HOLD' } 'QUIT' { 'MENU' } 'RUN' { if ($arg -in 'FDDLINK', 'TEST1', 'TEST2') { 'OK' } else { 'NOAPP' } } default { 'COMMAND' } }
         Put-F 'AIRDESK.STS' ([Text.Encoding]::ASCII.GetBytes("AIRDESK $s $ans`r`n" + [char]0x1A))
         if ($ans -eq 'OK') {
             if ($arg -eq 'FDDLINK') {
@@ -33,7 +40,8 @@ while ((Get-Date) -lt $end) {
                 $last = Seq-Of 'DCPY.REQ' 'FDDLINK'
                 Sts ([Math]::Max(0, $last)) 'READY'
                 $state = 'fdd'
-            } else { $state = 'app' }               # another app: does not answer the PC
+            } elseif ($arg -eq 'TEST2') { $state = 'qapp' }
+            else { $state = 'app' }                 # TEST1: an app that does not answer the PC
         }
         continue
     }
