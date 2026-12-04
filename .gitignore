@@ -1,2 +1,6 @@
 # ESERAMair から保存した元のファイル (個人の環境のもの)
 backup/
+build/
+
+# sjasmplus に付属のサンプル (使わない)
+tools/sjasmplus/examples/
