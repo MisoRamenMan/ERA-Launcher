@@ -19,7 +19,7 @@ foreach ($name in 'drives', 'fddlink') {
     }
     $tmp = "build/$name.sjis.asm"
     [IO.File]::WriteAllBytes($tmp, $sjis.GetBytes($src))
-    & .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war "--lst=build/$name.lst" "--sym=build/$name.sym" $tmp
+    & .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war --inc=src "--lst=build/$name.lst" "--sym=build/$name.sym" $tmp
     if ($LASTEXITCODE -ne 0) { throw "assemble failed: $name" }
 }
 # Windows アプリ (ランチャーの BASIC と FDDLINK.BIN を埋め込む)。.NET Framework 4.x 付属の csc を使う

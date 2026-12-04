@@ -322,9 +322,45 @@ public static class FddEmu
         return all.ToArray();
     }
 
+    // src\airdeskq.inc (PC から終わらせる依頼に答える部品) を tests\aqtest.asm で確かめる
+    static int AqTest()
+    {
+        Func<string> sts = () => files.ContainsKey("AIRDESK.STS") ? Encoding.ASCII.GetString(files["AIRDESK.STS"]) : null;
+        Action<string> req = s => files["AIRDESK.REQ"] = Encoding.ASCII.GetBytes(s + "\r\n");
+        Console.WriteLine("--- airdeskq.inc");
+        Boot();
+        req("AIRDESK 5 QUIT");
+        Run(300);
+        Check(!exited && sts() == null, "起動したときに残っていた QUIT では終わらない");
+        req("AIRDESK 6 RUN AIRDECK"); Run(130);
+        Check(!exited && sts() == "AIRDESK 6 BUSY\r\n", "RUN には BUSY: " + sts());
+        req("AIRDESK 7 HOLD 4"); Run(130);
+        Check(!exited && sts() == "AIRDESK 7 HOLD\r\n", "HOLD: " + sts());
+        req("AIRDESK 8 QUIT"); Run(130);
+        Check(!exited && sts() == "AIRDESK 7 HOLD\r\n", "HOLD の間は読まない");
+        Run(400);
+        Check(exited && sts() == "AIRDESK 8 OK\r\n", "HOLD のあとの QUIT で終わる: " + sts());
+        Check(cpu.SP == 0xF000, "スタックが元どおり");
+        Boot();
+        Run(300);
+        req("AIRDESK 1 QUIT"); Run(130);
+        Check(exited && sts() == "AIRDESK 1 OK\r\n", "起動時にファイルがなくても、あとの QUIT で終わる: " + sts());
+        Boot();
+        Run(10);
+        req("AIRDESK 9  HOLD  2"); Run(130);
+        req("AIRDESK 10 QUIT"); Run(130);
+        Check(!exited, "空白が多くても HOLD を読む (2 秒)");
+        Run(300);
+        Check(exited && sts() == "AIRDESK 10 OK\r\n", "HOLD 2 秒のあと QUIT で終わる: " + sts());
+        if (fail > 0) { Console.WriteLine(fail + " 件失敗"); return 1; }
+        Console.WriteLine("all passed");
+        return 0;
+    }
+
     public static int Main(string[] args)
     {
         bin = System.IO.File.ReadAllBytes(args[0]);
+        if (args.Length > 1 && args[1] == "aq") return AqTest();
 
         Console.WriteLine("--- 起動");
         Boot();

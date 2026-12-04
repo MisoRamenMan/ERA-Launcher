@@ -15,6 +15,7 @@
 
 CHPUT       equ 00A2h
 CHGET       equ 009Fh
+CHSNS       equ 009Ch
 KILBUF      equ 0156h
 BDOS        equ 0F37Dh      ; Disk BASIC からの BDOS 呼び出し口
 DRVTBL      equ 0FB21h      ; (ドライブ数, スロット) x 4
@@ -38,6 +39,7 @@ LOGMAX      equ 1536
         dw start, last - 1, start
 
 start:
+        call aq_init            ; 起動したときに残っていた AIRDESK.REQ を覚えておく
         ld hl,log
         ld (logp),hl
         ld hl,fcb               ; FCB: ドライブ 0 (今のドライブ) "DRIVES  TXT"、残りは 0
@@ -291,7 +293,13 @@ start:
         ld hl,s_key
         call puts
         call KILBUF
-        call CHGET
+.wait:  halt                    ; キーか、PC (AirDesk) からの QUIT を待つ
+        call CHSNS
+        jr nz,.key
+        call aq_tick
+        jr nc,.wait
+        ret
+.key:   call CHGET
         ret
 
 ; ---------------------------------------------------------------------------
@@ -449,6 +457,8 @@ fcbname:    db "DRIVES  TXT"
 s_saved:    db "Saved DRIVES.TXT", 13, 10, 0
 s_nosave:   db "Could not save DRIVES.TXT", 13, 10, 0
 s_key:      db "Press any key", 0
+
+        include "airdeskq.inc"   ; PC (AirDesk) から終わらせる依頼に答える
 
 last:                           ; ここまでをファイルに入れる (以下は作業領域)
         outend

@@ -109,6 +109,8 @@ AirDesk.exe の「■ アプリを終わらせる」と、「▶ MSX で起動�
 
 ランチャー自身は `QUIT` に `MENU` と答えます。
 
+アセンブラで書いたアプリは、`src\airdeskq.inc` を include すればこの動きをそのまま使えます（起動したら `call aq_init`、1 フレームに 1 回 `call aq_tick` を呼び、Cy=1 なら終わる）。`DRIVES.BIN` がこの使い方の例です。
+
 ## ESERAMair に置かれるファイル
 
 - `AUTOEXEC.BAS`: 起動時に自動起動の確認をして、アプリかランチャーを開く

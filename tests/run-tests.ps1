@@ -212,6 +212,13 @@ if ($LASTEXITCODE -ne 0) { Check $false 'FddEmu.exe のビルド' }
 else {
     & "$root\build\FddEmu.exe" "$root\build\FDDLINK.BIN"
     Check ($LASTEXITCODE -eq 0) 'FDDLINK.BIN のエミュレータテスト'
+    Write-Host '[airdeskq.inc (PC から終わらせる部品) を Z80 エミュレータで]'
+    & "$root\tools\sjasmplus\sjasmplus.exe" --nologo --msg=war "--inc=$root\src" "$root\tests\aqtest.asm"
+    if ($LASTEXITCODE -ne 0) { Check $false 'aqtest.asm のアセンブル' }
+    else {
+        & "$root\build\FddEmu.exe" "$root\build\AQTEST.BIN" aq
+        Check ($LASTEXITCODE -eq 0) 'airdeskq.inc のエミュレータテスト'
+    }
 }
 
 if ($fail) { Write-Host "$fail 件失敗" -ForegroundColor Red; exit 1 }
