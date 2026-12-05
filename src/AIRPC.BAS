@@ -130,6 +130,7 @@
 3005 IF STRIG(1) OR STRIG(2) GOTO 3005
 3010 K=INSTR("BNKR",T$(C)):NM=0
 3020 IF K=1 OR K=2 THEN MO$(0)="ｷﾄﾞｳ ｽﾙ":MC$(0)="RUN":NM=1
+3025 IF K=4 THEN MO$(0)="SCC ﾃﾞ ｷﾄﾞｳ ｽﾙ":MC$(0)="RUN":NM=1
 3030 IF K=3 THEN MO$(0)="FDD ﾆ ｶｷｺﾑ (ﾃﾞｨｽｸ ｲﾒｰｼﾞ)":MC$(0)="FDD":NM=1
 3040 IF K<>3 THEN MO$(NM)="FDD ﾆ ｺﾋﾟｰ ｽﾙ":MC$(NM)="COPY":NM=NM+1
 3050 MO$(NM)="ﾔﾒﾙ":MC$(NM)="":NM=NM+1

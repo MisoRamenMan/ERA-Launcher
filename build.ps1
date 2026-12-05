@@ -7,7 +7,7 @@ Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build | Out-Null
 $sjis = [Text.Encoding]::GetEncoding(932)
 
-foreach ($name in 'drives', 'fddlink', 'airfd') {
+foreach ($name in 'drives', 'fddlink', 'airfd', 'sccrom') {
     $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$name.asm"), [Text.Encoding]::UTF8)
     # 文字列 ("...") の中に全角文字があったら止める (MSX では 1 バイトずつ表示するため)
     $n = 0
@@ -28,11 +28,11 @@ if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framewo
 $icon = if (Test-Path app\AirDesk.ico) { '/win32icon:app\AirDesk.ico' } else { $null }
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /out:build\AirDesk.exe $icon `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll `
-    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN /resource:src\AIRPC.BAS,AIRPC.BAS /resource:build\AIRFD.BIN,AIRFD.BIN `
+    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN /resource:src\AIRPC.BAS,AIRPC.BAS /resource:build\AIRFD.BIN,AIRFD.BIN /resource:build\SCCROM.BIN,SCCROM.BIN `
     app\MainForm.cs app\AirDeskCore.cs app\PcShare.cs
 if ($LASTEXITCODE -ne 0) { throw "AirDesk.exe build failed ($LASTEXITCODE)" }
 
-foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN', 'AIRFD.BIN', 'AirDesk.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
+foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN', 'AIRFD.BIN', 'SCCROM.BIN', 'AirDesk.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
 
 if ($Test) {
     & (Join-Path $PSScriptRoot 'tests\run-tests.ps1')

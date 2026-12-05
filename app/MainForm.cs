@@ -452,6 +452,7 @@ public class MainForm : Form
                     Log = Log,
                     Listed = OnMsxListed,
                     AirFdBin = Resource("AIRFD.BIN"),
+                    SccRomBin = Resource("SCCROM.BIN"),
                     PrepareFdd = l => { l.PollMs = 1000; l.Log = Log; l.Progress = SetProgress; }
                 };
                 share.Run(() => pcStop);
