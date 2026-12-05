@@ -47,7 +47,7 @@ public class MainForm : Form
         BuildUi();
         string host;
         hostBox.Text = settings.TryGetValue("host", out host) && host.Trim().Length > 0 ? host : "eseram.local";
-        FormClosing += (s, e) => SaveSettings();
+        FormClosing += (s, e) => { pcStop = true; SaveSettings(); };
     }
 
     // ---------------------------------------------------------------- 画面
@@ -72,6 +72,7 @@ public class MainForm : Form
         tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
         tabs.TabPages.Add(BuildShelfTab());
         tabs.TabPages.Add(BuildFddTab());
+        tabs.TabPages.Add(BuildPcTab());
 
         // 下: 進み具合と記録
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(8, 4, 8, 6) };
@@ -171,6 +172,100 @@ public class MainForm : Form
         flow.Controls.Add(row);
         page.Controls.Add(flow);
         return page;
+    }
+
+    // ---------------------------------------------------------------- PC フォルダ (ファイラー)
+    TextBox pcFolderBox;
+    Button pcBrowseBtn, pcShareBtn;
+    Label pcStateLabel;
+    volatile bool pcStop = true;
+    Task pcTask;
+
+    TabPage BuildPcTab()
+    {
+        var page = new TabPage("PC フォルダ") { Padding = new Padding(12), UseVisualStyleBackColor = true };
+        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+        flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(0, 0, 0, 12), ForeColor = Color.FromArgb(60, 60, 70),
+            Text = "PC のフォルダを、MSX のランチャーの「PC ﾉ ﾌｫﾙﾀﾞ」から見られるようにします (共有している間、この画面を開いておいてください)。\n" +
+                   "MSX で選んだ BAS / BIN はその時だけ ESERAMair に送って起動します。一度送ったファイルは ESERAMair に残し、空きが足りなくなったら古いものから消します。DSK は FDD に書き込みます。" });
+        flow.Controls.Add(MakeHeading("共有するフォルダ"));
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+        pcFolderBox = new TextBox { Width = 440, Margin = new Padding(0, 4, 6, 0) };
+        string f;
+        pcFolderBox.Text = settings.TryGetValue("pcFolder", out f) ? f : "";
+        pcBrowseBtn = new Button { Text = "参照…", Width = 80, Height = 28, FlatStyle = FlatStyle.System };
+        pcBrowseBtn.Click += (s, e) =>
+        {
+            using (var d = new FolderBrowserDialog { Description = "MSX から見るフォルダ", SelectedPath = pcFolderBox.Text })
+                if (d.ShowDialog(this) == DialogResult.OK) pcFolderBox.Text = d.SelectedPath;
+        };
+        row.Controls.Add(pcFolderBox);
+        row.Controls.Add(pcBrowseBtn);
+        flow.Controls.Add(row);
+        pcShareBtn = new Button { Text = "▶ 共有を始める", Width = 220, Height = 40, FlatStyle = FlatStyle.System, Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold), ForeColor = Accent, Margin = new Padding(0, 4, 0, 6) };
+        pcShareBtn.Click += (s, e) => { if (pcStop) StartShare(true); else StopShare(); };
+        flow.Controls.Add(pcShareBtn);
+        pcStateLabel = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "共有していません", Margin = new Padding(2, 0, 0, 16) };
+        flow.Controls.Add(pcStateLabel);
+        flow.Controls.Add(MakeHeading("MSX 側"));
+        flow.Controls.Add(MakeButton("MSX 側を準備 (ランチャーに入れる)", (s, e) => InstallPcFolder(), 260, 30));
+        flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 0),
+            Text = "「ランチャーを入れる…」をしたときにも一緒に入ります。MSX はランチャーのメニュー画面で止めておいてください。" });
+        page.Controls.Add(flow);
+        return page;
+    }
+
+    void StartShare(bool showError)
+    {
+        string root = pcFolderBox.Text.Trim();
+        if (!Directory.Exists(root))
+        {
+            if (showError) MessageBox.Show(this, "フォルダが見つかりません: " + root, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        string host = hostBox.Text;
+        settings["pcFolder"] = root;
+        settings["pcShare"] = "1";
+        pcStop = false;
+        pcFolderBox.Enabled = pcBrowseBtn.Enabled = false;
+        pcShareBtn.Text = "■ 共有を止める";
+        pcStateLabel.Text = "共有中: " + root + " (" + host + ")";
+        pcStateLabel.ForeColor = Accent;
+        Log("PC フォルダの共有を始めました: " + root);
+        pcTask = Task.Run(() =>
+        {
+            try
+            {
+                var share = new PcShare(new EseramClient(host), root)
+                {
+                    Log = Log,
+                    PrepareFdd = l => { l.PollMs = 1000; l.Log = Log; l.Progress = SetProgress; }
+                };
+                share.Run(() => pcStop);
+            }
+            catch (Exception ex) { Log("PC フォルダ: " + ex.Message); }
+        });
+    }
+
+    void StopShare()
+    {
+        pcStop = true;
+        settings["pcShare"] = "0";
+        pcFolderBox.Enabled = pcBrowseBtn.Enabled = true;
+        pcShareBtn.Text = "▶ 共有を始める";
+        pcStateLabel.Text = "共有していません";
+        pcStateLabel.ForeColor = Color.DimGray;
+        Log("PC フォルダの共有を止めました");
+    }
+
+    async void InstallPcFolder()
+    {
+        string bas = ResourceText("AIRPC.BAS");
+        if (await RunOp("MSX 側を準備", c => new Shelf(c).InstallPcFolder(bas)))
+        {
+            Log("ランチャーに「PC ﾉ ﾌｫﾙﾀﾞ」を入れました");
+            RefreshShelf();
+        }
     }
 
     static string[] DroppedFiles(IDataObject data, string ext)
@@ -418,7 +513,8 @@ public class MainForm : Form
             "  AUTOEXEC.BAS … 電源 ON で自動起動の確認をして、アプリかランチャーを開く\n" +
             "  AIRDESK.BAS … ランチャーのメニュー\n" +
             "  AIRDESK.CAT … ランチャーの中身 (もうあればそのまま)\n" +
-            "  FDD リンク … ランチャーに登録します\n\n" +
+            "  FDD リンク … ランチャーに登録します\n" +
+            "  PC ﾉ ﾌｫﾙﾀﾞ … PC のフォルダを MSX から見る (AIRPC.BAS)\n\n" +
             "今の AUTOEXEC.BAS がほかのアプリのものなら、AUTOEXEC.BAK として残します。\n" +
             "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\n入れますか？",
             AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
@@ -431,13 +527,13 @@ public class MainForm : Form
                 AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             force = true;
         }
-        string airdesk = ResourceText("AIRDESK.BAS"), autoexec = ResourceText("AUTOEXEC.BAS");
+        string airdesk = ResourceText("AIRDESK.BAS"), autoexec = ResourceText("AUTOEXEC.BAS"), airpc = ResourceText("AIRPC.BAS");
         var fdd = AppDef.FddLink(Resource("FDDLINK.BIN"));
         string msg = null;
         if (await RunOp("ランチャーを入れる", c =>
         {
             var sh = new Shelf(c);
-            msg = sh.Install(airdesk, autoexec, force);
+            msg = sh.Install(airdesk, autoexec, force, airpc);
             sh.Add(new List<AppDef> { fdd }, Log);
         }))
         {
@@ -652,6 +748,9 @@ public class MainForm : Form
         var f = new MainForm(data);
         if (host != null) f.hostBox.Text = host;
         f.Shown += (s, e) => f.RefreshShelf(true);
+        string ps, pf;
+        if (snap == null && f.settings.TryGetValue("pcShare", out ps) && ps == "1" && f.settings.TryGetValue("pcFolder", out pf) && Directory.Exists(pf))
+            f.Shown += (s, e) => f.StartShare(false);
         if (snap != null) f.Snapshot(snap, tab);
         Application.Run(f);
         return 0;

@@ -42,9 +42,18 @@ public class EseramClient
         BaseUrl = "http://" + h;
     }
 
+    // ESERAMair は同時に 1 つの要求しか受け付けないので、このアプリの中で順番にする
+    //  (PC フォルダの共有が裏で動いている間も、ほかの操作ができるように)
+    static readonly object Gate = new object();
+
     public EseramResponse Request(string method, string path, byte[] body)
     {
-        var req = (HttpWebRequest)WebRequest.Create(BaseUrl + path);
+        lock (Gate) return RequestCore(method, path, body);
+    }
+
+    EseramResponse RequestCore(string method, string path, byte[] body)
+    {
+        var req =(HttpWebRequest)WebRequest.Create(BaseUrl + path);
         req.Method = method;
         req.Timeout = TimeoutMs;
         req.ReadWriteTimeout = TimeoutMs;
@@ -205,7 +214,7 @@ public class AppDef
     public string Id, Title, Boot, Ini;
     public List<AppFile> Files = new List<AppFile>();
 
-    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", Catalog.FileName };
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRPC.BAS", "AIRRUN.BAS", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", Catalog.FileName };
 
     public static AppDef FromIni(string path)
     {
@@ -276,6 +285,13 @@ public class AppDef
         a.AddFile("FDDLINK.BIN", null, bin);
         return a;
     }
+
+    // ファイラー (PC のフォルダを見る。MSX 側は AIRPC.BAS。ランチャーを入れると一緒に入る)
+    public const string PcFolderId = "AIRPC";
+    public static AppDef PcFolder()
+    {
+        return new AppDef { Id = PcFolderId, Title = "PC ﾉ ﾌｫﾙﾀﾞ", Boot = "RUN\"AIRPC.BAS\"", Ini = "(AirDesk に内蔵)" };
+    }
 }
 
 public class Shelf
@@ -321,7 +337,8 @@ public class Shelf
     }
 
     // AUTOEXEC.BAS をランチャーにする。戻り値は利用者への説明
-    public string Install(string airdeskBas, string autoexecBas, bool force)
+    //  airpcBas があれば、ファイラー (AIRPC.BAS) も入れてランチャーの先頭に登録する
+    public string Install(string airdeskBas, string autoexecBas, bool force, string airpcBas = null)
     {
         string msg = "ランチャーを入れました。";
         var cur = c.GetFile("AUTOEXEC.BAS");
@@ -349,7 +366,22 @@ public class Shelf
                 var fixedApp = b == null ? null : AppDef.FixLauncher(b);
                 if (fixedApp != null) c.PutFile(a.Id + ".APP", fixedApp);
             }
+        if (airpcBas != null) InstallPcFolder(airpcBas);
         return msg;
+    }
+
+    // ファイラー (AIRPC.BAS と AIRPC.APP) を書き込み、ランチャーになければ先頭に登録する
+    public void InstallPcFolder(string airpcBas)
+    {
+        var pc = AppDef.PcFolder();
+        c.PutFile("AIRPC.BAS", MsxText.Basic(airpcBas, "AIRPC.BAS"));
+        c.PutFile(pc.Id + ".APP", pc.Launcher());
+        var cat = Read() ?? new Catalog();
+        if (cat.Find(pc.Id) == null)
+        {
+            cat.Apps.Insert(0, new ShelfApp { Id = pc.Id, Title = pc.Title });
+            Write(cat);
+        }
     }
 
     // アプリを登録して、ファイルを書き込む (登録済みなら最新版に書き直す)
@@ -425,6 +457,7 @@ public class FddLink
     void Say(string s) { if (Log != null) Log(s); }
 
     public bool AutoStart = true;           // FDD リンクが動いていなければ、MSX のランチャーから起動する
+    public bool AwaitStart;                 // MSX 側 (ファイラー) が FDD リンクを起動するので、READY を待つだけ
     bool running;                           // 動いているのを確かめた
 
     void StartSeq() { seq = c.NextSeq("DCPY.REQ", "FDDLINK"); }
@@ -474,6 +507,13 @@ public class FddLink
     {
         if (running) return;
         StartSeq();
+        if (AwaitStart)
+        {
+            // MSX のファイラーが FDD リンクを起動する (DCPY.STS は呼ぶ側が先に消してある)
+            WaitReady();
+            StartSeq();
+            return;
+        }
         if (TryCall("PING", 5, 5) != null) { running = true; return; }      // 古い FDDLINK.BIN は ERR COMMAND を返すが、動いてはいる
         if (!AutoStart) throw new Exception("MSX が応答しません。MSX でランチャーの「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
         Say("FDD リンクが動いていないので、MSX のランチャーから起動します");
@@ -482,6 +522,12 @@ public class FddLink
         if (r == null) throw new Exception("MSX が応答しません。MSX をランチャーのメニュー画面にしてから、もう一度やってください (ほかのアプリが動いているときは、ESC などでランチャーに戻してください)");
         if (r == "NOAPP") throw new Exception("ランチャーに FDD リンクがありません。FDD タブの「FDD リンクをランチャーに入れる」で入れてください");
         if (r != "OK") throw new Exception("ランチャーが FDD リンクを起動できませんでした (" + r + ")");
+        WaitReady();
+    }
+
+    // FDD リンクが起動して READY を書くのを待つ (30 秒)
+    void WaitReady()
+    {
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed.TotalSeconds < 30)
         {

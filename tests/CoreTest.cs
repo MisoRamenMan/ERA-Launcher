@@ -20,6 +20,83 @@ public static class CoreTest
     }
     static readonly Encoding sjis = Encoding.GetEncoding(932);
 
+    // ファイラー (PcShare): MSX の代わりに AIRFS.REQ を書いて 1 回ずつ処理させる
+    static void PcShareTest(EseramClient c, Func<string, string> text)
+    {
+        Console.WriteLine("--- PC フォルダ (ファイラー)");
+        string root = Path.Combine(Path.GetTempPath(), "airdesk-pc-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "GAMES"));
+        Directory.CreateDirectory(Path.Combine(root, "ｹﾞｰﾑ集"));
+        File.WriteAllText(Path.Combine(root, "HELLO.BAS"), "10 PRINT \"HI\"\r\n");
+        File.WriteAllBytes(Path.Combine(root, "TOOL.ROM"), new byte[16384]);
+        File.WriteAllText(Path.Combine(root, "readme.txt"), "x");
+        File.WriteAllText(Path.Combine(root, "長い名前のゲーム.bas"), "10 END\r\n");
+        Func<int, int, int, byte[]> bin = (start, end, pad) =>
+        {
+            var d = new byte[7 + pad]; d[0] = 0xFE; d[1] = (byte)start; d[2] = (byte)(start >> 8); d[3] = (byte)end; d[4] = (byte)(end >> 8); d[5] = (byte)start; d[6] = (byte)(start >> 8);
+            return d;
+        };
+        File.WriteAllBytes(Path.Combine(root, "GAMES", "SHOOT.BIN"), bin(0x9000, 0x9FFF, 4096));
+        File.WriteAllBytes(Path.Combine(root, "GAMES", "LOW.BIN"), bin(0x8000, 0x8FFF, 4096));
+        for (int i = 1; i <= 3; i++) File.WriteAllBytes(Path.Combine(root, "GAMES", "BIG" + i + ".BIN"), bin(0x9000, 0xBFFF, 300 * 1024));
+        c.PutFile("AIRDESK.MEM", Encoding.ASCII.GetBytes(" 56000\r\n\x1A"));   // DAC0h
+        c.PutFile("HELLO.BAS", Encoding.ASCII.GetBytes("10 REM USER FILE\r\n"));  // 利用者のファイルとぶつかる
+        foreach (var n in new[] { "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC" }) c.DeleteFile(n);
+
+        var log = new List<string>();
+        var share = new PcShare(c, root) { GraceMs = 0, Log = s => log.Add(s) };
+        c.PutFile("AIRFS.REQ", Encoding.ASCII.GetBytes("AIRFS 7 LIST -1\r\n"));
+        share.Start();
+        Check(!share.Step(), "始める前からあった依頼は実行しない");
+        int seq = 7;
+        Func<string, string> ask = cmd =>
+        {
+            seq++;
+            c.PutFile("AIRFS.REQ", Encoding.ASCII.GetBytes("AIRFS " + seq + " " + cmd + "\r\n"));
+            share.Step();
+            string s = text("AIRFS.STS") ?? "";
+            string head = "AIRFS " + seq + " ";
+            return s.StartsWith(head) ? s.Substring(head.Length).TrimEnd('\r', '\n') : "(" + s + ")";
+        };
+        Check(ask("LIST -1") == "LIST", "LIST に答える");
+        string lst = text("AIRFS.LST");
+        Check(lst.StartsWith("AIRFS1\r\n\\\r\n0,1,6\r\n"), "一覧の頭: " + lst);
+        Check(lst.Contains("DGAMES\r\nDｹﾞｰﾑ?\r\nBHELLO.BAS\r\n-readme.txt\r\nRTOOL.ROM\r\n"), "フォルダが先、名前順、種類つき、半角カナに変換: " + lst);
+        Check(lst.Contains("\r\nB?ｲ??ﾉｹﾞｰﾑ.bas\r\n"), "全角の名前は半角カナと ? に: " + lst);
+        Check(PcShare.MsxName("げーむ１.BAS") == "ｹﾞｰﾑ" + "1.BAS", "ひらがな・全角数字を半角に: " + PcShare.MsxName("げーむ１.BAS"));
+
+        Check(ask("OPEN 0") == "LIST" && text("AIRFS.LST").StartsWith("AIRFS1\r\n\\GAMES\r\n0,1,6\r\nU..\r\nNBIG1.BIN"), "フォルダを開く: " + text("AIRFS.LST"));
+        Check(ask("UP") == "LIST" && text("AIRFS.LST").Contains("\r\nDGAMES\r\n"), "上のフォルダに戻る");
+
+        Check(ask("OPEN 2") == "RUN", "BAS を起動");
+        string run = text("AIRRUN.BAS");
+        Check(run != null && run.StartsWith("10 RUN \"AF") && run.Contains(".BAS\""), "利用者の HELLO.BAS とぶつかるので AF 名で送る: " + run);
+        Check(text("HELLO.BAS").Contains("USER FILE"), "利用者のファイルは上書きしない");
+        Check(log.Any(l => l.Contains("秒待ちます")), "送る前に MSX を待たせる (WAIT)");
+        int sent = log.Count(l => l.Contains("を送ります"));
+        Check(ask("OPEN 2") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent, "2 回目はキャッシュから起動し、送らない");
+        Check(ask("OPEN 4") == "ERR ROM ﾊ ﾏﾀﾞ ｷﾄﾞｳ ﾃﾞｷﾏｾﾝ", "ROM はまだ起動できないと伝える");
+        Check(ask("OPEN 3").StartsWith("ERR "), "起動できない種類はエラー");
+        Check(ask("OPEN 99").StartsWith("ERR "), "一覧にない番号はエラー");
+
+        ask("OPEN 0");   // GAMES
+        Check(ask("OPEN 5") == "RUN" && text("AIRRUN.BAS").StartsWith("10 CLEAR 200,&H8FFF:BLOAD\"SHOOT.BIN\",R\r\n20 ON ERROR GOTO 30") && text("AIRRUN.BAS").Contains("RUN \"AIRPC.BAS\""),
+            "BIN は元の名前で送り、メモリの上限を下げて BLOAD、終わったらファイラーに戻る: " + text("AIRRUN.BAS"));
+        File.SetLastWriteTimeUtc(Path.Combine(root, "GAMES", "SHOOT.BIN"), DateTime.UtcNow.AddMinutes(1));
+        sent = log.Count(l => l.Contains("を送ります"));
+        Check(ask("OPEN 5") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent + 1, "PC のファイルが変わったら送り直す");
+        Check(ask("OPEN 4").StartsWith("ERR ") && c.FileSize("LOW.BIN") == 0, "低い番地の BIN は断り、送らない");
+        Check(ask("OPEN 1") == "RUN" && ask("OPEN 2") == "RUN", "大きい BIN を 2 つ送る");
+        Check(ask("OPEN 3") == "RUN" && c.FileSize("BIG3.BIN") > 0, "3 つめも送れる");
+        Check(c.FileSize("BIG1.BIN") == 0 && c.FileSize("BIG2.BIN") > 0, "空きが足りないと、使っていない順にキャッシュを消す");
+        Check(text("HELLO.BAS").Contains("USER FILE") && c.FileSize("AUTOEXEC.BAS") > 0, "キャッシュでないファイルは消さない");
+        Check(text("AIRFS.CAC").Contains("BIG3.BIN\t") && !text("AIRFS.CAC").Contains("BIG1.BIN\t"), "キャッシュの一覧を ESERAMair に残す");
+
+        foreach (var e in PcShare.Cache.Load(c).Items) c.DeleteFile(e.Name);
+        foreach (var n in new[] { "BIG1.BIN", "BIG2.BIN", "BIG3.BIN", "SHOOT.BIN", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", "AIRRUN.BAS", "HELLO.BAS", "AIRDESK.MEM" }) c.DeleteFile(n);
+        try { Directory.Delete(root, true); } catch { }
+    }
+
     public static int Main(string[] args)
     {
         var c = new EseramClient("localhost:" + args[0]);
@@ -139,6 +216,17 @@ public static class CoreTest
         Check(le != null && le.Contains("応答しません"), "ほかのアプリが動いているときは、ランチャーに戻すよう伝える: " + le);
         string fe = Throws(() => new FddLink(c) { PollMs = 150 }.Read());
         Check(fe != null && fe.Contains("ランチャーのメニュー画面"), "FDD 操作でも同じ: " + fe);
+
+        Console.WriteLine("--- ファイラーを入れる");
+        string airpc = File.ReadAllText(Path.Combine(src, "AIRPC.BAS"), Encoding.UTF8);
+        sh.InstallPcFolder(airpc);
+        sh.InstallPcFolder(airpc);
+        var pb = c.GetFile("AIRPC.BAS");
+        Check(pb != null && pb[pb.Length - 1] == 0x1A && text("AIRPC.BAS").Contains("ﾌｫﾙﾀﾞ"), "AIRPC.BAS を MSX の文字コードで書き込む");
+        Check(text("AIRPC.APP") != null && text("AIRPC.APP").StartsWith("10 RUN\"AIRPC.BAS\""), "AIRPC.APP: " + text("AIRPC.APP"));
+        var pcat = sh.Read();
+        Check(pcat.Apps[0].Id == "AIRPC" && pcat.Apps.Count(a => a.Id == "AIRPC") == 1, "ランチャーの先頭に 1 つだけ登録");
+        PcShareTest(c, text);
 
         Console.WriteLine(fail == 0 ? "all passed" : fail + " failed");
         return fail == 0 ? 0 : 1;

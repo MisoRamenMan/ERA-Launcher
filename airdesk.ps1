@@ -148,7 +148,7 @@ function Read-AppIni([string]$Path) {
             if (-not (Test-Path $fp)) { throw "$fp がありません (先にそのアプリをビルドしてください)" }
             $n = [IO.Path]::GetFileName($fp).ToUpper()
             if ($n -notmatch '^[A-Z0-9_\-]{1,8}(\.[A-Z0-9_\-]{1,3})?$') { throw "MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください: $n" }
-            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', $catName, "$id.APP") { throw "$n は AirDesk が使う名前なので書き込めません" }
+            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', 'AIRPC.BAS', 'AIRRUN.BAS', 'AIRFS.REQ', 'AIRFS.STS', 'AIRFS.LST', 'AIRFS.CAC', $catName, "$id.APP") { throw "$n は AirDesk が使う名前なので書き込めません" }
             $files += [pscustomobject]@{ Name = $n; Path = $fp }
         }
     }
@@ -355,6 +355,14 @@ switch ($Command.ToLower()) {
                 $n = [regex]::Replace($t, $oldReturn, $returnLine.Replace("`n", "`r`n"))
                 if ($n -ne $t) { Send-EseramFile "$($a.Id).APP" $sjis.GetBytes($n) -Quiet }
             }
+        }
+        # ファイラー (PC のフォルダを見る。PC 側は AirDesk.exe の「PC フォルダ」タブ)
+        Send-EseramFile 'AIRPC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRPC.BAS') 'src\AIRPC.BAS')
+        Send-EseramFile 'AIRPC.APP' (New-Launcher ([pscustomobject]@{ Boot = 'RUN"AIRPC.BAS"'; Ini = 'AIRPC' }))
+        $cat = Read-Catalog
+        if (-not ($cat.Apps | Where-Object { $_.Id -eq 'AIRPC' })) {
+            $cat.Apps.Insert(0, [pscustomobject]@{ Id = 'AIRPC'; Title = 'PC ﾉ ﾌｫﾙﾀﾞ' })
+            Write-Catalog $cat
         }
         Write-Host 'ランチャーを入れました。次は .\airdesk.ps1 add apps\*.ini でアプリを登録してください。' -ForegroundColor Green
     }

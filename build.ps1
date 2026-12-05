@@ -27,9 +27,9 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 $icon = if (Test-Path app\AirDesk.ico) { '/win32icon:app\AirDesk.ico' } else { $null }
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /out:build\AirDesk.exe $icon `
-    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
-    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN `
-    app\MainForm.cs app\AirDeskCore.cs
+    /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll `
+    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN /resource:src\AIRPC.BAS,AIRPC.BAS `
+    app\MainForm.cs app\AirDeskCore.cs app\PcShare.cs
 if ($LASTEXITCODE -ne 0) { throw "AirDesk.exe build failed ($LASTEXITCODE)" }
 
 foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN', 'AirDesk.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
