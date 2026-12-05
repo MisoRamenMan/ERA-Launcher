@@ -204,15 +204,129 @@ public class MainForm : Form
         flow.Controls.Add(row);
         pcShareBtn = new Button { Text = "▶ 共有を始める", Width = 220, Height = 40, FlatStyle = FlatStyle.System, Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold), ForeColor = Accent, Margin = new Padding(0, 4, 0, 6) };
         pcShareBtn.Click += (s, e) => { if (pcStop) StartShare(true); else StopShare(); };
-        flow.Controls.Add(pcShareBtn);
-        pcStateLabel = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "共有していません", Margin = new Padding(2, 0, 0, 16) };
+        var shareRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        shareRow.Controls.Add(pcShareBtn);
+        var prep = MakeButton("MSX 側を準備 (ランチャーに入れる)", async (s, e) => await InstallPcFolder(), 260, 30);
+        prep.Margin = new Padding(16, 9, 0, 6);
+        shareRow.Controls.Add(prep);
+        flow.Controls.Add(shareRow);
+        pcStateLabel = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "共有していません", Margin = new Padding(2, 0, 0, 4) };
         flow.Controls.Add(pcStateLabel);
-        flow.Controls.Add(MakeHeading("MSX 側"));
-        flow.Controls.Add(MakeButton("MSX 側を準備 (ランチャーに入れる)", async (s, e) => await InstallPcFolder(), 260, 30));
-        flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 0),
-            Text = "「ランチャーを入れる…」をしたときにも一緒に入ります。MSX はランチャーのメニュー画面で止めておいてください。" });
+        flow.Controls.Add(MakeHeading("MSX からの見え方"));
+        var navRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        var upBtn = new Button { Text = "↑ 上へ", Width = 70, Height = 26, FlatStyle = FlatStyle.System };
+        upBtn.Click += (s, e) => PcViewUp();
+        pcFollowBox = new CheckBox { Text = "MSX で開いているフォルダに合わせる", AutoSize = true, Checked = true, Margin = new Padding(10, 5, 0, 0) };
+        pcFollowBox.CheckedChanged += (s, e) => { if (pcFollowBox.Checked && pcMsxDir != null) { pcViewDir = pcMsxDir; RefreshPcView(); } };
+        pcPathLabel = new Label { AutoSize = true, ForeColor = Accent, Margin = new Padding(10, 6, 0, 0) };
+        navRow.Controls.Add(upBtn);
+        navRow.Controls.Add(pcFollowBox);
+        navRow.Controls.Add(pcPathLabel);
+        flow.Controls.Add(navRow);
+        flow.Dock = DockStyle.Top;
+        flow.AutoSize = true;
+        flow.AutoScroll = false;
+
+        pcList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false };
+        pcList.Columns.Add("画面", 50);
+        pcList.Columns.Add("MSX での名前", 230);
+        pcList.Columns.Add("種類", 60);
+        pcList.Columns.Add("大きさ", 70, HorizontalAlignment.Right);
+        pcList.Columns.Add("MSX でできること", 150);
+        pcList.Columns.Add("PC での名前", 260);
+        pcList.ItemActivate += (s, e) =>
+        {
+            if (pcList.SelectedItems.Count == 0) return;
+            var en = (PcShare.Entry)pcList.SelectedItems[0].Tag;
+            if (en.IsUp) PcViewUp();
+            else if (en.IsDir) { SetPcViewDir(pcViewDir.Length == 0 ? en.Name : Path.Combine(pcViewDir, en.Name)); }
+        };
+        var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
+            Text = "MSX の画面に今出ているページは太字。? や ~ が付いた名前は MSX で読めない文字・長すぎる名前です (PC で名前を変えると見やすくなります)。" };
+        page.Controls.Add(pcList);
+        page.Controls.Add(legend);
         page.Controls.Add(flow);
+        pcFolderBox.TextChanged += (s, e) => { pcViewDir = ""; RefreshPcView(); };
+        RefreshPcView();
         return page;
+    }
+
+    // ---- MSX からの見え方 (PcShare.Entries と同じ並び・同じ名前で表示する)
+    ListView pcList;
+    CheckBox pcFollowBox;
+    Label pcPathLabel;
+    string pcViewDir = "";      // 表示中のフォルダ (共有フォルダからの相対パス)
+    string pcMsxDir;            // MSX が開いているフォルダ (共有中だけ)
+    int pcMsxPage = -1;
+
+    void SetPcViewDir(string rel)
+    {
+        pcViewDir = rel;
+        if (pcFollowBox.Checked && rel != pcMsxDir) pcFollowBox.Checked = false;   // 自分で動いたら合わせるのをやめる
+        RefreshPcView();
+    }
+
+    void PcViewUp()
+    {
+        if (pcViewDir.Length == 0) return;
+        SetPcViewDir(Path.GetDirectoryName(pcViewDir) ?? "");
+    }
+
+    // 共有中に MSX が一覧を読んだとき (PcShare のスレッドから)
+    void OnMsxListed(string rel, int page)
+    {
+        if (InvokeRequired) { BeginInvoke((Action)(() => OnMsxListed(rel, page))); return; }
+        pcMsxDir = rel;
+        pcMsxPage = page;
+        if (pcFollowBox.Checked) pcViewDir = rel;
+        RefreshPcView();
+    }
+
+    void RefreshPcView()
+    {
+        if (pcList == null) return;
+        string root = pcFolderBox.Text.Trim();
+        pcList.BeginUpdate();
+        pcList.Items.Clear();
+        try
+        {
+            if (root.Length == 0 || !Directory.Exists(root)) { pcPathLabel.Text = "(フォルダがありません)"; return; }
+            if (!Directory.Exists(Path.Combine(root, pcViewDir))) pcViewDir = "";
+            var list = PcShare.Entries(root, pcViewDir);
+            int pages = Math.Max(1, (list.Count + PcShare.MsxPageSize - 1) / PcShare.MsxPageSize);
+            bool msxHere = pcMsxDir != null && pcMsxDir == pcViewDir && !pcStop;
+            pcPathLabel.Text = PcShare.MsxName("\\" + pcViewDir) + "    " + list.Count + " 件 / " + pages + " 画面" +
+                               (msxHere ? "  (MSX は " + (pcMsxPage + 1) + " 画面目)" : "");
+            var bold = new Font(pcList.Font, FontStyle.Bold);
+            for (int i = 0; i < list.Count; i++)
+            {
+                var en = list[i];
+                int pg = i / PcShare.MsxPageSize;
+                string msx = en.IsUp ? ".." : PcShare.ListName(en.Name);
+                string kind = en.IsUp ? "上へ" : en.IsDir ? "フォルダ" : KindName(en.Kind, en.Name);
+                string size = en.IsDir || en.IsUp ? "" : (en.Size < 1024 ? en.Size + " B" : (en.Size + 1023) / 1024 + " KB");
+                string act = PcShare.Actions(en, PcShare.DefaultMaxFile);
+                var it = new ListViewItem(new[] { (pg + 1).ToString(), msx, kind, size, act, en.IsUp ? "" : en.Name }) { Tag = en };
+                if (msx != (en.IsUp ? ".." : en.Name) || act.StartsWith("大きすぎ")) it.ForeColor = Color.FromArgb(180, 80, 0);
+                if (msxHere && pg == pcMsxPage) it.Font = bold;
+                pcList.Items.Add(it);
+            }
+        }
+        catch (Exception ex) { pcPathLabel.Text = "読めません: " + ex.Message; }
+        finally { pcList.EndUpdate(); }
+    }
+
+    static string KindName(char k, string name)
+    {
+        switch (k)
+        {
+            case 'B': return "BASIC";
+            case 'N': return "BIN";
+            case 'K': return "DSK";
+            case 'R': return "ROM";
+        }
+        string ext = Path.GetExtension(name).TrimStart('.').ToUpperInvariant();
+        return ext.Length > 0 ? ext : "-";
     }
 
     void StartShare(bool showError)
@@ -239,6 +353,7 @@ public class MainForm : Form
                 var share = new PcShare(new EseramClient(host), root)
                 {
                     Log = Log,
+                    Listed = OnMsxListed,
                     AirFdBin = Resource("AIRFD.BIN"),
                     PrepareFdd = l => { l.PollMs = 1000; l.Log = Log; l.Progress = SetProgress; }
                 };
@@ -256,6 +371,8 @@ public class MainForm : Form
         pcShareBtn.Text = "▶ 共有を始める";
         pcStateLabel.Text = "共有していません";
         pcStateLabel.ForeColor = Color.DimGray;
+        pcMsxDir = null;
+        RefreshPcView();
         Log("PC フォルダの共有を止めました");
     }
 

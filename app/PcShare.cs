@@ -1,4 +1,4 @@
-// PC のフォルダを MSX のファイラー (AIRPC.BAS) に見せる。ESERAMair はキャッシュとして使う。
+﻿// PC のフォルダを MSX のファイラー (AIRPC.BAS) に見せる。ESERAMair はキャッシュとして使う。
 //
 //  MSX -> PC: AIRFS.REQ "AIRFS <seq> LIST <ページ|-1>" (-1 = 今のページ) / "OPEN <番号>" (フォルダに入る) / "UP"
 //                       "RUN <番号>" (BAS / BIN を起動) / "COPY <番号>" (ファイルを FDD にコピー) / "FDD <番号>" (DSK を FDD に書く)
@@ -25,11 +25,14 @@ public class PcShare
 {
     readonly EseramClient c;
     public readonly string Root;
-    public int PageSize = 18;
+    public const int MsxPageSize = 18;      // AIRPC.BAS の 1 画面の行数
+    public int PageSize = MsxPageSize;
     public int GraceMs = 2000;              // WAIT を返してから書き始めるまで (MSX が WAIT を読んで待ちに入るまで)
     public int PollMs = 1000;
-    public long MaxFile = 600 * 1024;
+    public const long DefaultMaxFile = 600 * 1024;
+    public long MaxFile = DefaultMaxFile;
     public Action<string> Log;
+    public Action<string, int> Listed;      // MSX に一覧を渡したとき (フォルダ, ページ)
     public Action<FddLink> PrepareFdd;      // DSK を FDD に書くときの FddLink の設定 (進み具合の表示など)
     public byte[] AirFdBin;                 // FDD のドライブ文字を調べる AIRFD.BIN (COPY のときに ESERAMair に置く)
     double bytesPerSec = 16000;            // ESERAMair への書き込みの速さ (書くたびに測り直す)
@@ -140,6 +143,7 @@ public class PcShare
         public string Name, Full;
         public bool IsDir, IsUp;
         public char Kind;
+        public long Size;
     }
 
     public static char KindOf(string name)
@@ -154,18 +158,41 @@ public class PcShare
         }
     }
 
-    public List<Entry> Entries()
+    public List<Entry> Entries() { return Entries(Root, cur); }
+
+    // MSX の一覧に出る順 (rel は Root からの相対パス。PC の画面の「MSX からの見え方」もこれを使う)
+    public static List<Entry> Entries(string root, string rel)
     {
-        string dir = Path.Combine(Root, cur);
+        string dir = Path.Combine(root, rel);
         var list = new List<Entry>();
-        if (cur.Length > 0) list.Add(new Entry { Name = "..", IsUp = true, Kind = 'U' });
+        if (rel.Length > 0) list.Add(new Entry { Name = "..", IsUp = true, Kind = 'U' });
         var di = new DirectoryInfo(dir);
         Func<FileSystemInfo, bool> visible = f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0;
         list.AddRange(di.GetDirectories().Where(visible).OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .Select(d => new Entry { Name = d.Name, Full = d.FullName, IsDir = true, Kind = 'D' }));
         list.AddRange(di.GetFiles().Where(visible).OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(f => new Entry { Name = f.Name, Full = f.FullName, Kind = KindOf(f.Name) }));
+            .Select(f => new Entry { Name = f.Name, Full = f.FullName, Kind = KindOf(f.Name), Size = ((FileInfo)f).Length }));
         return list;
+    }
+
+    // MSX の一覧に出る名前 (31 文字より長いと切って ~ を付ける)
+    public static string ListName(string name)
+    {
+        string s = MsxName(name);
+        return s.Length > 31 ? s.Substring(0, 30) + "~" : s;
+    }
+
+    // MSX のメニューに出る操作 (AIRPC.BAS の 3000 行と合わせる)
+    public static string Actions(Entry e, long maxFile)
+    {
+        switch (e.Kind)
+        {
+            case 'U': return "上のフォルダへ";
+            case 'D': return "開く";
+            case 'K': return "FDD に書き込む";
+        }
+        if (e.Size > maxFile) return "大きすぎて送れません";
+        return e.Kind == 'B' || e.Kind == 'N' ? "起動 / FDD にコピー" : "FDD にコピー";
     }
 
     // MSX で表示できる文字にする (全角カナ・英数字は半角に、表示できない文字は ?)
@@ -196,11 +223,10 @@ public class PcShare
         sb.Append("AIRFS1\r\n").Append(path).Append("\r\n").Append(page + "," + pages + "," + list.Count + "\r\n");
         foreach (var e in list.Skip(page * PageSize).Take(PageSize))
         {
-            string name = MsxName(e.Name);
-            if (name.Length > 31) name = name.Substring(0, 30) + "~";
-            sb.Append(e.Kind).Append(name).Append("\r\n");
+            sb.Append(e.Kind).Append(ListName(e.Name)).Append("\r\n");
         }
         c.PutFile("AIRFS.LST", MsxText.Bytes(sb.ToString(), "AIRFS.LST"));
+        if (Listed != null) Listed(cur, page);
     }
 
     // ---------------------------------------------------------------- 開く
