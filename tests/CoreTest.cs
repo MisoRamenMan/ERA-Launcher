@@ -47,7 +47,7 @@ public static class CoreTest
         foreach (var n in new[] { "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC" }) c.DeleteFile(n);
 
         var log = new List<string>();
-        var share = new PcShare(c, root) { GraceMs = 0, AirFdBin = airfd, SccRomBin = new byte[] { 0xFE, 1, 2 }, Log = s => log.Add(s) };
+        var share = new PcShare(c, root) { GraceMs = 0, AirFdBin = airfd, Log = s => log.Add(s) };
         c.PutFile("AIRFS.REQ", Encoding.ASCII.GetBytes("AIRFS 7 LIST -1\r\n"));
         share.Start();
         Check(!share.Step(), "始める前からあった依頼は実行しない");
@@ -78,7 +78,7 @@ public static class CoreTest
         Check(log.Any(l => l.Contains("秒待ちます")), "送る前に MSX を待たせる (WAIT)");
         int sent = log.Count(l => l.Contains("を送ります"));
         Check(ask("OPEN 2") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent, "2 回目はキャッシュから起動し、送らない");
-        Check(ask("RUN 4") == "RUN" && text("AIRRUN.BAS").Contains("BLOAD\"SCCROM.BIN\":POKE &HC003,0:POKE &HC004,2:F$=\"TOOL    ROM\"") && c.GetFile("SCCROM.BIN") != null, "ROM は SCCROM.BIN で SCC カートリッジに読み込んで起動: " + text("AIRRUN.BAS"));
+        Check(ask("RUN 4").StartsWith("ERR "), "ROM は起動しない (FDD へのコピーだけ)");
         Check(ask("RUN 3").StartsWith("ERR "), "起動できない種類はエラー");
         Check(ask("OPEN 99").StartsWith("ERR "), "一覧にない番号はエラー");
         Check(ask("FDD 2").StartsWith("ERR "), "DSK でなければ FDD に書かない");
@@ -279,22 +279,6 @@ public static class CoreTest
         sh.SetTitle("AIRPC", AppDef.PcFolder().Title);
         string bdir = Path.GetDirectoryName(args[3]);
         PcShareTest(c, text, File.ReadAllBytes(Path.Combine(bdir, "AIRFD.BIN")));
-
-        Console.WriteLine("--- ROM を SCC カートリッジで起動");
-        Func<int, int, byte[]> mkrom = (size, init) => { var r = new byte[size]; r[0] = 0x41; r[1] = 0x42; r[2] = (byte)init; r[3] = (byte)(init >> 8); return r; };
-        Check(PcShare.RomLayout(mkrom(16384, 0x4010)).SequenceEqual(new[] { 0, 2, 0 }), "16KB (4000h) はブロック 0-1");
-        Check(PcShare.RomLayout(mkrom(16384, 0x8010)).SequenceEqual(new[] { 2, 2, 0 }), "16KB (8000h から起動) はブロック 2-3");
-        Check(PcShare.RomLayout(mkrom(8192, 0x4010)).SequenceEqual(new[] { 0, 1, 0 }), "8KB");
-        Check(PcShare.RomLayout(mkrom(32768, 0x4010)).SequenceEqual(new[] { 0, 4, 0 }), "32KB はブロック 0-3");
-        var mega = mkrom(65536, 0x4010);
-        for (int i = 0; i < 4; i++) { mega[100 + i * 3] = 0x32; mega[101 + i * 3] = 0x00; mega[102 + i * 3] = (byte)(i % 2 == 0 ? 0x90 : 0xB0); }
-        Check(PcShare.RomLayout(mega).SequenceEqual(new[] { 0, 8, 1 }), "コナミ SCC 方式の 64KB MegaROM");
-        var ascii = mkrom(65536, 0x4010);
-        for (int i = 0; i < 4; i++) { ascii[100 + i * 3] = 0x32; ascii[101 + i * 3] = 0x00; ascii[102 + i * 3] = 0x68; }
-        Check(Throws(() => PcShare.RomLayout(ascii)).Contains("SCC 方式"), "ほかの方式の MegaROM は断る");
-        Check(Throws(() => PcShare.RomLayout(mkrom(131072, 0x4010))).Contains("64KB"), "64KB を超える ROM は断る");
-        Check(Throws(() => PcShare.RomLayout(new byte[16384])).Contains("ヘッダ"), "AB がない ROM は断る");
-        Check(PcShare.RomBasic("AF12AB34.ROM", 2, 2).Contains("POKE &HC003,2:POKE &HC004,2:F$=\"AF12AB34ROM\""), "SCCROM.BIN に渡すファイル名 (FCB 形式)");
 
         Console.WriteLine("--- ESERAMair の中身");
         long total, free;

@@ -164,7 +164,7 @@ FDD へのコピー、DSK イメージの FDD への書き込みもできます�
 ------------------------------------------------------------------------------
  ESERAMair のブラウザ画面で AUTOEXEC.BAS を消すか、AUTOEXEC.BAK を AUTOEXEC.BAS に
  名前を変えると、ランチャーは開かなくなります。ERA Launcher のファイルは
- AIRDESK.* / AIRPC.* / AIRFS.* / AIRRUN.BAS / AIRFD.BIN / FDDLINK.* / SCCROM.BIN と、
+ AIRDESK.* / AIRPC.* / AIRFS.* / AIRRUN.BAS / AIRFD.BIN / FDDLINK.* と、
  アプリごとの <ID>.APP です。
 
 

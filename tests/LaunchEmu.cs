@@ -1,7 +1,7 @@
 // AIRDESK.BIN (ERA Launcher のメニュー、MSX2 / SCREEN 7) を Z80 エミュレータで動かして確かめる。
 //  usage: LaunchEmu.exe <AIRDESK.BIN> <airdesk.sym> <PNG を書くフォルダ>  (PCﾌｫﾙﾀﾞ の画面 airfiler.inc も、PC 役をまねて確かめる)
 //  まねるもの: VDP (VRAM 128KB、レジスタ、パレット、HMMV)、RTC (B4h/B5h)、BIOS (キー・スティック・RDSLT・ENASLT・WRTVDP)、
-//  BDOS (FCB のファイル、_ALLOC、Nextor の _GDRVR / _GDLI)、スロット 2 の SCC カートリッジ (SCC-I)。
+//  BDOS (FCB のファイル、_ALLOC、Nextor の _GDRVR / _GDLI)、スロット 2 の SCC カートリッジ (SCC-I。書き込まれないことを確かめる)。
 //  文字は Windows の MS ゴシックで作った代わりのフォント (MSX の文字そのものではない)。
 //  描いた文字は render を呼んだときに横取りして 85 x 26 の表に記録し、テストはその表で確かめる。
 using System;
@@ -30,7 +30,7 @@ public static class LaunchEmu
     static bool trig;
     static int page1, page2;
     static byte[] sccRam;
-    static int sccMode;
+    static int sccMode, sccWrites;
     static int[] sccBank;
     static byte[,] gch, gat;
     static int dta;
@@ -80,7 +80,7 @@ public static class LaunchEmu
         Check(Row(1).Contains("A: ESERAMair") && Row(1).Contains("123KB") && Row(1).Contains("773KB") && Row(1).Contains("896KB"), "容量: " + Row(1).Trim());
         Check(Row(2).Contains("13%"), "使用率: " + Row(2).Trim());
         Check(Row(3).Contains("A:ESERAMair") && Row(3).Contains("B:FDD"), "ドライブ: " + Row(3).Trim());
-        Check(Row(4).Contains("1:ESERAMair") && Row(4).Contains("2:SCC ｶｰﾄﾘｯｼﾞ"), "スロット: " + Row(4).Trim());
+        Check(Row(4).Contains("1:ESERAMair") && Row(4).Contains("2:?"), "スロット (SCC カートリッジは読むだけなので ?): " + Row(4).Trim());
         Check(Row(4).Contains("MSX2+ 128KB"), "機種と本体のメモリ: " + Row(4).Substring(71).Trim());
         Check(mapSeg == 2 && mapRam[2 * 0x4000] == 0x77 && page1 == 0, "メモリを調べたあとセグメント・中身・スロットを元に戻す");
         Check(Row(0).IndexOf("<< ERA Launcher V1.0 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.0 >>"));
@@ -89,7 +89,7 @@ public static class LaunchEmu
         Check((gat[8, 6] & 15) == 13 && (gat[9, 6] & 15) == 4, "カーソルの行は桃色");
         Check(Row(25).Contains("RET") && Row(25).Contains("ESC") && Row(25).Contains("BASIC"), "キーの説明: " + Row(25).Trim());
         Check(Row(1).Substring(71, 13).Trim() == "" && Row(2).Substring(71, 13).Trim() == "", "時計が合っていないうちは表示しない");
-        Check(sccRam[0] == 0x5A, "SCC カートリッジの RAM を元に戻す");
+        Check(sccWrites == 0 && sccMode == 0 && sccBank.SequenceEqual(new[] { 0, 1, 2, 3 }) && sccRam[0] == 0x5A, "SCC カートリッジ (AirDeck 用) には何も書かない: " + sccWrites);
         Check(page1 == 0 && page2 == 3, "スロットを元に戻す");
         Png("launcher.png");
 
@@ -177,7 +177,7 @@ public static class LaunchEmu
         BootFiler(true);
         Run(150);
         Check(!exited && Mem(0xDA02) == 0 && Mem(0xDA03) == 0, "PCﾌｫﾙﾀﾞ で待つ (DA02h の印は消す)");
-        Check(Row(0).Contains("ERA Launcher") && Row(1).Contains("773KB") && Row(3).Contains("B:FDD") && Row(4).Contains("2:SCC ｶｰﾄﾘｯｼﾞ"), "上はランチャーと同じ: " + Row(1).Trim());
+        Check(Row(0).Contains("ERA Launcher") && Row(1).Contains("773KB") && Row(3).Contains("B:FDD") && Row(4).Contains("2:?"), "上はランチャーと同じ: " + Row(1).Trim());
         Check(Row(6).Contains("PCﾌｫﾙﾀﾞ") && gch[6, 2] == 0x0E && Row(6).Contains(@"ﾊﾞｼｮ: \ "), "6 行目は PCﾌｫﾙﾀﾞ と場所: " + Row(6).Trim());
         Check(Row(6).Contains("ﾍﾟｰｼﾞ: 1/3") && Row(6).Contains("ｺｳﾓｸ: 37 ｺ"), "ページ・項目数: " + Row(6).Trim());
         Check(pcReqs.Count == 1 && pcReqs[0] == "AIRFS 1 LIST -1", "最初に LIST -1: " + string.Join(" / ", pcReqs));
@@ -402,7 +402,7 @@ public static class LaunchEmu
         vram = new byte[0x20000]; vreg = new byte[64]; vlatch = -1; vaddr = 0;
         pal = new[] { 0x000, 0x000, 0x161, 0x373, 0x117, 0x237, 0x511, 0x267, 0x711, 0x733, 0x661, 0x664, 0x141, 0x625, 0x555, 0x777 };
         rtc = new byte[64]; rtcReg = 0; rtcMode = 0;
-        sccRam = new byte[0x10000]; sccRam[0] = 0x5A; sccMode = 0; sccBank = new[] { 0, 1, 2, 3 };
+        sccRam = new byte[0x10000]; sccRam[0] = 0x5A; sccMode = 0; sccWrites = 0; sccBank = new[] { 0, 1, 2, 3 };
         page1 = 0; page2 = 3;
         mapSeg = 2; mapRam = new byte[8 * 0x4000]; mapRam[2 * 0x4000] = 0x77;
         gch = new byte[26, 85]; gat = new byte[26, 85];
@@ -444,6 +444,7 @@ public static class LaunchEmu
     {
         if (Map(a)) { byte[] m; int i = MapAddr(a, out m); m[i] = v; return; }
         if (!Scc(a)) { cpu.Mem[a] = v; return; }
+        sccWrites++;
         if (a == 0xBFFE || a == 0xBFFF) { sccMode = v; return; }
         int blk = (a - 0x4000) >> 13;
         if ((sccMode & 0x10) != 0) { sccRam[(sccBank[blk] & 7) * 0x2000 + (a & 0x1FFF)] = v; return; }

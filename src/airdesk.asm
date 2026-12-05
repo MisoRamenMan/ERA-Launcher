@@ -2308,14 +2308,7 @@ ident:  ; ディスクのドライバ
         ret z
         ld hl,s_music
         ret
-.scc:   ld a,(islot)
-        call scc_test
-        cp 1
-        ld hl,s_scc
-        ret z
-        cp 2
-        ld hl,s_ram
-        ret z
+.scc:   ; SCC カートリッジ (AirDeck 用) には書き込まない: 何が挿さっているかは読むだけで調べる
         ld a,(islot)
         ld hl,4000h
         call RDSLT
@@ -2723,58 +2716,11 @@ split:  ex de,hl
 p3src:
         disp P3
 p3start:
-; スロット A が SCC-I (スナッチャーの SCC) の RAM か -> A = 1 SCC-I、2 普通の RAM、0 ちがう
-scc_test:
-        ld (p3slot),a
-        di
-        ld h,40h
-        call ENASLT
-        ld a,(p3slot)
-        ld h,80h
-        call ENASLT
-        xor a
-        ld (0BFFEh),a
-        ld (5000h),a            ; ブロック 0 を 4000h に (ほかのバンクには触らない。B000h まで書くと、
-        ld a,10h                ;  実機ではそのあとモードが戻らず AirDeck が SCC を見つけられなくなった)
-        ld (0BFFEh),a           ; 書き込める
-        ld hl,4000h
-        ld a,(hl)
-        ld (p3save),a
-        cpl
-        ld (hl),a
-        cp (hl)
-        ld d,0
-        jr nz,.back             ; 書けない
-        ld a,(p3save)
-        ld (hl),a
-        xor a
-        ld (0BFFEh),a           ; モード 0 では書けないはず
-        ld a,(hl)
-        cpl
-        ld (hl),a
-        cp (hl)
-        ld d,1
-        jr nz,.back
-        ld a,(p3save)
-        ld (hl),a
-        ld d,2                  ; 書けてしまう = 普通の RAM
-.back:  xor a
-        ld (0BFFEh),a
-        push de
-        ld a,(EXPTBL)
-        ld h,40h
-        call ENASLT
-        ld a,(RAMAD2)
-        ld h,80h
-        call ENASLT
-        pop de
-        ei
-        ld a,d
-        ret
+p3pad:  db 0                    ; mem_test はセグメント 0 の先頭 (C000h) に番号を書くので、処理はその後ろに置く
 ; 本体 RAM (ページ 3 のスロット) のメモリマッパーのセグメント数 -> A (0 = 256)
 ;  ページ 1 をその RAM にし、ポート FDh で各セグメントの先頭 1 バイトに番号を書いて読み返す (中身は msave に
 ;  残して元に戻す。鏡像になっても最後に元の値が残るよう、書くのは 255 から、戻すのは 0 から)。
-;  セグメント 0 の先頭はこの処理のある C000h (scc_test) なので、ここ (mem_test) は C000h より後ろに置く。
+;  セグメント 0 の先頭は C000h (p3pad) なので、ここ (mem_test) は C000h より後ろに置く。
 mem_test:
         di
         ld a,(RAMAD3)
@@ -2822,8 +2768,6 @@ mem_test:
         ei
         ld a,b
         ret
-p3slot: db 0
-p3save: db 0
 p3end:
         ent
 
@@ -2900,7 +2844,6 @@ s_diskif: db "ﾃﾞｨｽｸ", 0
 s_ram:  db "RAM", 0
 s_music: db "MSX-MUSIC", 0
 s_fmpac: db "FM-PAC", 0
-s_scc:  db "SCC ｶｰﾄﾘｯｼﾞ", 0
 s_rom:  db "ROM ｶｰﾄﾘｯｼﾞ", 0
 s_empty: db "ﾅｼ", 0
 s_opll: db "OPLL"

@@ -35,7 +35,6 @@ public class PcShare
     public Action<string, int> Listed;      // MSX に一覧を渡したとき (フォルダ, ページ)
     public Action<FddLink> PrepareFdd;      // DSK を FDD に書くときの FddLink の設定 (進み具合の表示など)
     public byte[] AirFdBin;                 // FDD のドライブ文字を調べる AIRFD.BIN (COPY のときに ESERAMair に置く)
-    public byte[] SccRomBin;                // ROM を SCC カートリッジの RAM に読み込んで起動する SCCROM.BIN
     double bytesPerSec = 16000;            // ESERAMair への書き込みの速さ (書くたびに測り直す)
 
     string cur = "";                        // Root からの相対パス
@@ -193,7 +192,7 @@ public class PcShare
             case 'K': return "FDD に書き込む";
         }
         if (e.Size > maxFile) return "大きすぎて送れません";
-        if (e.Kind == 'R') return "FDD にコピー";   // SCC カートリッジでの起動 (RomBoot) は MSX のメニューから外した
+        if (e.Kind == 'R') return "FDD にコピー";
         return e.Kind == 'B' || e.Kind == 'N' ? "起動 / FDD にコピー" : "FDD にコピー";
     }
 
@@ -252,7 +251,6 @@ public class PcShare
             case 'K':
                 if (cmd == "RUN") throw new UserError("DSK からの起動には対応していません (FDD に書き込んでください)", "DSK ﾊ FDD ﾆ ｶｷｺﾝﾃﾞｸﾀﾞｻｲ");
                 WriteFdd(seq, e); break;
-            case 'R': RomBoot(seq, e); break;
             default: throw new UserError("起動できない種類のファイルです: " + e.Name, "ｺﾉ ﾌｧｲﾙﾊ ｷﾄﾞｳ ﾃﾞｷﾏｾﾝ");
         }
     }
@@ -266,49 +264,6 @@ public class PcShare
         c.PutFile("AIRRUN.BAS", MsxText.Basic(boot, "AIRRUN.BAS"));
         Reply(seq, "RUN");
         Say("PC フォルダ: " + e.Name + " を MSX で起動します (" + name + ")");
-    }
-
-    // ROM: ESERAMair に置いて、SCCROM.BIN で SCC カートリッジ (SCC-I) の RAM に読み込んで起動してもらう
-    void RomBoot(int seq, Entry e)
-    {
-        if (SccRomBin == null) throw new UserError("SCCROM.BIN がありません", "ERA Launcher ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
-        int[] layout = null;
-        string name = Place(seq, e, d => layout = RomLayout(d), "SCCROM.BIN", SccRomBin);
-        c.PutFile("AIRRUN.BAS", MsxText.Basic(RomBasic(name, layout[0], layout[1]), "AIRRUN.BAS"));
-        Reply(seq, "RUN");
-        Say(string.Format("PC フォルダ: {0} を SCC カートリッジに読み込んで起動します ({1}KB、{2})", e.Name, layout[1] * 8, layout[2] == 1 ? "SCC の MegaROM" : layout[0] == 2 ? "8000h からの ROM" : "4000h からの ROM"));
-    }
-
-    public static string RomBasic(string file, int first, int count)
-    {
-        string b = Path.GetFileNameWithoutExtension(file), x = Path.GetExtension(file).TrimStart('.');
-        string fcb = b.PadRight(8).Substring(0, 8) + x.PadRight(3).Substring(0, 3);
-        return string.Format("10 CLEAR 200,&H9FFF:BLOAD\"SCCROM.BIN\":POKE &HC003,{0}:POKE &HC004,{1}:F$=\"{2}\":FOR I=1 TO 11:POKE &HC004+I,ASC(MID$(F$,I,1)):NEXT:DEFUSR=&HC000:A=USR(0)\n{3}",
-            first, count, fcb, ReturnLine);
-    }
-
-    // SCC カートリッジ (64KB = 8KB x 8) に入る ROM か調べ、{最初のブロック, ブロック数, 1 = SCC の MegaROM} を返す
-    //  16KB 以下で起動番地が 8000h-BFFFh なら 8000h から (ブロック 2-3)。32KB を超えるのはコナミ SCC 方式の MegaROM だけ
-    public static int[] RomLayout(byte[] d)
-    {
-        if (d.Length == 0) throw new UserError("空のファイルです", "ｶﾗﾉ ﾌｧｲﾙﾃﾞｽ");
-        if (d.Length > 65536) throw new UserError(string.Format("SCC カートリッジ (64KB) に入りません ({0}KB)", d.Length / 1024), "SCC ﾆﾊ 64KB ﾏﾃﾞﾃﾞｽ");
-        if (d.Length < 4 || d[0] != 'A' || d[1] != 'B') throw new UserError("ROM のヘッダ (AB) がありません", "ROM ﾉ ﾍｯﾀﾞｶﾞ ｱﾘﾏｾﾝ");
-        int blocks = (d.Length + 8191) / 8192;
-        int init = d[2] | d[3] << 8;
-        if (d.Length <= 16384 && init >= 0x8000 && init < 0xC000) return new[] { 2, blocks, 0 };
-        if (d.Length <= 32768) return new[] { 0, blocks, 0 };
-        // MegaROM: バンク切り替えの書き込み (LD (nnnn),A) の番地で見分ける
-        int scc = 0, other = 0;
-        for (int i = 0; i + 2 < d.Length; i++)
-        {
-            if (d[i] != 0x32) continue;
-            int a = d[i + 1] | d[i + 2] << 8;
-            if (a == 0x5000 || a == 0x9000 || a == 0xB000) scc++;
-            else if (a == 0x6000 || a == 0x6800 || a == 0x7800 || a == 0x8000 || a == 0xA000) other++;
-        }
-        if (scc == 0 || other > scc) throw new UserError("コナミ SCC 方式の MegaROM ではないようです (ほかの方式は SCC カートリッジでは動きません)", "SCC ﾎｳｼｷﾉ ROM ﾃﾞﾊ ｱﾘﾏｾﾝ");
-        return new[] { 0, blocks, 1 };
     }
 
     // ファイルを FDD にコピーする: ESERAMair に置いて、コピーする BASIC (AIRRUN.BAS) を MSX に実行してもらう
@@ -480,7 +435,7 @@ public class PcShare
     }
 
     static readonly Regex Name83 = new Regex(@"^[A-Z0-9_\-!#$%&'()@^`{}~]{1,8}(\.[A-Z0-9_\-!#$%&'()@^`{}~]{1,3})?$");
-    static readonly string[] ReservedPrefix = { "AUTOEXEC.", "AIRDESK.", "AIRFS.", "AIRPC.", "AIRRUN.", "AIRFD.", "SCCROM.", "COMMAND.", "MSXDOS.", "NEXTOR." };
+    static readonly string[] ReservedPrefix = { "AUTOEXEC.", "AIRDESK.", "AIRFS.", "AIRPC.", "AIRRUN.", "AIRFD.", "COMMAND.", "MSXDOS.", "NEXTOR." };
 
     // ESERAMair での名前: 元の名前が MSX の 8.3 で使えて、ほかのファイルとぶつからなければそのまま
     //  (BASIC のゲームがほかのファイルを元の名前で読むことがあるため)。だめなら AFxxxxxx.拡張子
@@ -552,7 +507,6 @@ public static class EseramContents
         { "AIRPC.APP", "PC フォルダの起動ファイル" },
         { "AIRRUN.BAS", "PC フォルダから起動・コピーするとき使う" },
         { "AIRFD.BIN", "FDD のドライブを調べる" },
-        { "SCCROM.BIN", "ROM を SCC カートリッジで起動する" },
         { "AIRFS.REQ", "PC フォルダとのやりとり" },
         { "AIRFS.STS", "PC フォルダとのやりとり" },
         { "AIRFS.LST", "PC フォルダの一覧" },

@@ -16,7 +16,7 @@ foreach ($inc in Get-ChildItem src\*.inc) {
     [IO.File]::WriteAllBytes((Join-Path $PSScriptRoot "build\$($inc.Name)"), $sjis.GetBytes($text))
 }
 
-foreach ($name in 'drives', 'fddlink', 'airfd', 'sccrom', 'airdesk') {
+foreach ($name in 'drives', 'fddlink', 'airfd', 'airdesk') {
     $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$name.asm"), [Text.Encoding]::UTF8)
     # 文字列 ("...") の中に全角文字があったら止める (MSX では 1 バイトずつ表示するため)
     $n = 0
@@ -37,11 +37,11 @@ if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framewo
 $icon = if (Test-Path app\ERALauncher.ico) { '/win32icon:app\ERALauncher.ico' } else { $null }
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /out:build\ERALauncher.exe $icon `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll `
-    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN /resource:src\AIRPC.BAS,AIRPC.BAS /resource:build\AIRFD.BIN,AIRFD.BIN /resource:build\SCCROM.BIN,SCCROM.BIN /resource:build\AIRDESK.BIN,AIRDESK.BIN `
+    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\FDDLINK.BIN,FDDLINK.BIN /resource:src\AIRPC.BAS,AIRPC.BAS /resource:build\AIRFD.BIN,AIRFD.BIN /resource:build\AIRDESK.BIN,AIRDESK.BIN `
     app\MainForm.cs app\AirDeskCore.cs app\PcShare.cs
 if ($LASTEXITCODE -ne 0) { throw "ERALauncher.exe build failed ($LASTEXITCODE)" }
 
-foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN', 'AIRFD.BIN', 'SCCROM.BIN', 'AIRDESK.BIN', 'ERALauncher.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
+foreach ($f in 'DRIVES.BIN', 'FDDLINK.BIN', 'AIRFD.BIN', 'AIRDESK.BIN', 'ERALauncher.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
 
 if ($Test) {
     & (Join-Path $PSScriptRoot 'tests\run-tests.ps1')
