@@ -127,6 +127,34 @@ public class EseramClient
         return b != null && (m = Regex.Match(Encoding.ASCII.GetString(b), "^" + magic + @" (\d+)")).Success ? int.Parse(m.Groups[1].Value) % 30000 + 1 : 1;
     }
 
+    // ルートのファイル (名前, 大きさ)。フォルダは入れない
+    public List<KeyValuePair<string, long>> ListFiles()
+    {
+        var r = Request("GET", "/fat/files", null);
+        if (r.Status != 200) throw new Exception("ESERAMair のファイル一覧を読めませんでした (HTTP " + r.Status + ")");
+        var list = new List<KeyValuePair<string, long>>();
+        var arr = new JavaScriptSerializer().DeserializeObject(r.Text) as object[];
+        if (arr == null) throw new Exception("ESERAMair のファイル一覧の形式が違います: " + r.Text);
+        foreach (var o in arr)
+        {
+            var d = o as Dictionary<string, object>;
+            if (d == null || !d.ContainsKey("name")) continue;
+            if (d.ContainsKey("type") && (d["type"] as string) != "file") continue;
+            list.Add(new KeyValuePair<string, long>((string)d["name"], d.ContainsKey("size") ? Convert.ToInt64(d["size"]) : 0));
+        }
+        return list;
+    }
+
+    // RAM ディスクの全体と空き (バイト)
+    public long[] DiskSize()
+    {
+        var r = Request("GET", "/fat/status", null);
+        if (r.Status != 200) throw new Exception("ESERAMair の状態を読めませんでした (HTTP " + r.Status + ")");
+        var d = new JavaScriptSerializer().DeserializeObject(r.Text) as Dictionary<string, object>;
+        if (d == null || !d.ContainsKey("free_size") || !d.ContainsKey("total_size")) throw new Exception("ESERAMair の容量がわかりません: " + r.Text);
+        return new[] { Convert.ToInt64(d["total_size"]), Convert.ToInt64(d["free_size"]) };
+    }
+
     // RAM ディスクの空き (バイト)
     public long FreeSpace()
     {

@@ -477,3 +477,89 @@ public class PcShare
         if (free < need + 8192) throw new UserError(string.Format("ESERAMair の空きが足りません (必要 約 {0}KB)", need / 1024), "ESERAMair ﾉ ｱｷｶﾞ ﾀﾘﾏｾﾝ");
     }
 }
+
+// ---------------------------------------------------------------- ESERAMair の中身
+//  ルートのファイルを、何のためのファイルかで分けて見せる (Windows アプリの「ESERAMair」タブ)
+public class EseramFile
+{
+    public string Name, Use, Detail;
+    public long Size;
+    public bool System;         // AirDesk が動くのに要るファイル (消させない)
+    public bool Cached;         // PC フォルダから送って保管しているファイル (消してもよい。次に使うとき送り直す)
+    public string AppId;        // アプリのファイル (消すとそのアプリが動かなくなる)
+}
+
+public static class EseramContents
+{
+    public const string UseAirDesk = "AirDesk", UsePc = "PC フォルダの保管", UseOther = "その他";
+
+    static readonly Dictionary<string, string> SystemFiles = new Dictionary<string, string>
+    {
+        { "AUTOEXEC.BAS", "起動時に動く (ランチャーを呼ぶ)" },
+        { "AUTOEXEC.BAK", "元の AUTOEXEC.BAS の控え" },
+        { "AIRDESK.BAS", "ランチャー本体" },
+        { Catalog.FileName, "ランチャーのアプリ一覧" },
+        { "AIRDESK.MEM", "ランチャーの設定" },
+        { "AIRDESK.REQ", "PC とのやりとり" },
+        { "AIRDESK.STS", "PC とのやりとり" },
+        { "AIRPC.BAS", "PC フォルダ (ファイラー)" },
+        { "AIRPC.APP", "PC フォルダの起動ファイル" },
+        { "AIRRUN.BAS", "PC フォルダから起動・コピーするとき使う" },
+        { "AIRFD.BIN", "FDD のドライブを調べる" },
+        { "AIRFS.REQ", "PC フォルダとのやりとり" },
+        { "AIRFS.STS", "PC フォルダとのやりとり" },
+        { "AIRFS.LST", "PC フォルダの一覧" },
+        { PcShare.Cache.FileName, "PC フォルダの保管の目録" },
+    };
+
+    public static List<EseramFile> Classify(IEnumerable<KeyValuePair<string, long>> files, Catalog cat, PcShare.Cache cache)
+    {
+        var apps = new List<ShelfApp>(cat != null ? cat.Apps : new List<ShelfApp>());
+        if (!apps.Any(a => a.Id == "FDDLINK")) apps.Add(new ShelfApp { Id = "FDDLINK", Title = "FDD リンク (一覧には出さない)" });
+        var list = new List<EseramFile>();
+        foreach (var f in files)
+        {
+            string n = f.Key.ToUpperInvariant();
+            var e = new EseramFile { Name = f.Key, Size = f.Value };
+            string d;
+            var hit = cache != null ? cache.Find(n) : null;
+            var app = apps.Where(a => a.Id != AppDef.PcFolderId)
+                          .FirstOrDefault(a => Path.GetFileNameWithoutExtension(n) == a.Id || n.StartsWith(a.Id));
+            bool dcpy = n.StartsWith("DCPY.");                // FDD リンクと PC のやりとり
+            if (dcpy) app = apps.First(a => a.Id == "FDDLINK");
+            if (SystemFiles.TryGetValue(n, out d)) { e.Use = UseAirDesk; e.Detail = d; e.System = true; }
+            else if (hit != null) { e.Use = UsePc; e.Detail = hit.Path; e.Cached = true; }
+            else if (app != null)
+            {
+                e.Use = "アプリ: " + app.Title;
+                e.Detail = n == app.Id + ".APP" ? "ランチャーから起動するファイル" : dcpy ? "PC とのやりとり" : "アプリのファイル";
+                e.AppId = app.Id;
+            }
+            else { e.Use = UseOther; e.Detail = ""; }
+            list.Add(e);
+        }
+        return list.OrderBy(x => x.System ? 0 : x.AppId != null ? 1 : x.Cached ? 2 : 3).ThenBy(x => x.Use).ThenBy(x => x.Name).ToList();
+    }
+
+    public static List<EseramFile> Read(EseramClient c, out long total, out long free)
+    {
+        var size = c.DiskSize();
+        total = size[0]; free = size[1];
+        Catalog cat = null;
+        try { cat = new Shelf(c).Read(); } catch { }
+        return Classify(c.ListFiles(), cat, PcShare.Cache.Load(c));
+    }
+
+    // 消す (AirDesk のファイルは断る)。PC フォルダの保管なら目録からも外す
+    public static void Delete(EseramClient c, IList<EseramFile> files)
+    {
+        if (files.Any(f => f.System)) throw new Exception("AirDesk が使うファイルは消せません: " + string.Join(", ", files.Where(f => f.System).Select(f => f.Name)));
+        foreach (var f in files) c.DeleteFile(f.Name);
+        if (files.Any(f => f.Cached))
+        {
+            var cache = PcShare.Cache.Load(c);
+            cache.Items.RemoveAll(i => files.Any(f => f.Cached && string.Equals(f.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
+            cache.Save(c);
+        }
+    }
+}

@@ -73,6 +73,8 @@ public class MainForm : Form
         tabs.TabPages.Add(BuildShelfTab());
         tabs.TabPages.Add(BuildFddTab());
         tabs.TabPages.Add(BuildPcTab());
+        tabs.TabPages.Add(BuildEseramTab());
+        tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == eseramPage) RefreshEseram(true); };
 
         // 下: 進み具合と記録
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(8, 4, 8, 6) };
@@ -327,6 +329,101 @@ public class MainForm : Form
         }
         string ext = Path.GetExtension(name).TrimStart('.').ToUpperInvariant();
         return ext.Length > 0 ? ext : "-";
+    }
+
+    // ---------------------------------------------------------------- ESERAMair の中身
+    TabPage eseramPage;
+    ListView eseramList;
+    Label eseramSummary;
+    ProgressBar eseramBar;
+
+    TabPage BuildEseramTab()
+    {
+        eseramPage = new TabPage("ESERAMair") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        eseramSummary = new Label { AutoSize = true, Text = "(まだ読んでいません)", Margin = new Padding(0, 2, 0, 4) };
+        eseramBar = new ProgressBar { Width = 520, Height = 14, Margin = new Padding(0, 0, 0, 8) };
+        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        var reload = MakeButton("読み直す", (s, e) => RefreshEseram(false), 110);
+        var del = MakeButton("選んだファイルを消す…", (s, e) => DeleteEseram(false), 180);
+        var delCache = MakeButton("PC フォルダの保管をすべて消す…", (s, e) => DeleteEseram(true), 240);
+        foreach (var b in new[] { reload, del, delCache }) { b.Margin = new Padding(0, 0, 8, 6); row.Controls.Add(b); }
+        top.Controls.Add(eseramSummary);
+        top.Controls.Add(eseramBar);
+        top.Controls.Add(row);
+
+        eseramList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, ShowGroups = true };
+        eseramList.Columns.Add("名前", 130);
+        eseramList.Columns.Add("大きさ", 80, HorizontalAlignment.Right);
+        eseramList.Columns.Add("中身", 520);
+        eseramList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) DeleteEseram(false); else if (e.KeyCode == Keys.F5) RefreshEseram(false); };
+        var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
+            Text = "AirDesk のファイル (灰色) は消せません。PC フォルダの保管は消しても、次に MSX で使うときに送り直されます。" };
+        eseramPage.Controls.Add(eseramList);
+        eseramPage.Controls.Add(legend);
+        eseramPage.Controls.Add(top);
+        return eseramPage;
+    }
+
+    static string Kb(long b) { return ((b + 1023) / 1024).ToString("N0") + " KB"; }
+
+    async void RefreshEseram(bool quiet)
+    {
+        List<EseramFile> files = null; long total = 0, free = 0;
+        if (!await RunOp("ESERAMair の中身を読む", c => files = EseramContents.Read(c, out total, out free), quiet)) return;
+        long used = total - free;
+        long cached = files.Where(f => f.Cached).Sum(f => f.Size);
+        eseramSummary.Text = string.Format("使用 {0} / 全体 {1} (空き {2})    ファイル {3} 個、うち PC フォルダの保管 {4}",
+            Kb(used), Kb(total), Kb(free), files.Count, Kb(cached));
+        eseramBar.Maximum = 1000;
+        eseramBar.Value = total > 0 ? (int)Math.Min(1000, used * 1000 / total) : 0;
+        eseramList.BeginUpdate();
+        eseramList.Items.Clear();
+        eseramList.Groups.Clear();
+        var groups = new Dictionary<string, ListViewGroup>();
+        foreach (var f in files)
+        {
+            ListViewGroup g;
+            if (!groups.TryGetValue(f.Use, out g))
+            {
+                long sum = files.Where(x => x.Use == f.Use).Sum(x => x.Size);
+                g = new ListViewGroup(f.Use + "  (" + Kb(sum) + ")");
+                groups[f.Use] = g;
+                eseramList.Groups.Add(g);
+            }
+            var it = new ListViewItem(new[] { f.Name, Kb(f.Size), f.Detail }, g) { Tag = f };
+            if (f.System) it.ForeColor = Color.Gray;
+            eseramList.Items.Add(it);
+        }
+        eseramList.EndUpdate();
+        SetStatus("ESERAMair: 空き " + Kb(free));
+    }
+
+    async void DeleteEseram(bool allCache)
+    {
+        var files = allCache
+            ? eseramList.Items.Cast<ListViewItem>().Select(i => (EseramFile)i.Tag).Where(f => f.Cached).ToList()
+            : eseramList.SelectedItems.Cast<ListViewItem>().Select(i => (EseramFile)i.Tag).ToList();
+        var sys = files.Where(f => f.System).ToList();
+        files = files.Where(f => !f.System).ToList();
+        if (files.Count == 0)
+        {
+            MessageBox.Show(this, allCache ? "PC フォルダの保管はありません。" : sys.Count > 0 ? "AirDesk が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
+            return;
+        }
+        var msg = new StringBuilder();
+        msg.AppendLine("ESERAMair から次のファイルを消します。元には戻せません。").AppendLine();
+        foreach (var f in files.Take(15)) msg.AppendLine("  " + f.Name + "  (" + Kb(f.Size) + ")");
+        if (files.Count > 15) msg.AppendLine("  ほか " + (files.Count - 15) + " 個");
+        var appIds = files.Where(f => f.AppId != null).Select(f => f.AppId).Distinct().ToList();
+        if (appIds.Count > 0) msg.AppendLine().AppendLine("※ アプリのファイルが入っています。消すと " + string.Join(", ", appIds) + " が起動できなくなります (ランチャータブの「最新版を書き込む」で戻せます)。");
+        if (sys.Count > 0) msg.AppendLine().AppendLine("(AirDesk のファイル " + sys.Count + " 個は消しません)");
+        if (MessageBox.Show(this, msg.ToString(), AppName, MessageBoxButtons.OKCancel, appIds.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+        if (await RunOp("ESERAMair のファイルを消す", c => EseramContents.Delete(c, files)))
+        {
+            Log("ESERAMair から " + files.Count + " 個のファイルを消しました: " + string.Join(", ", files.Select(f => f.Name)));
+            RefreshEseram(true);
+        }
     }
 
     void StartShare(bool showError)

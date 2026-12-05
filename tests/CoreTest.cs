@@ -248,6 +248,25 @@ public static class CoreTest
         string bdir = Path.GetDirectoryName(args[3]);
         PcShareTest(c, text, File.ReadAllBytes(Path.Combine(bdir, "AIRFD.BIN")));
 
+        Console.WriteLine("--- ESERAMair の中身");
+        long total, free;
+        var ef = EseramContents.Read(c, out total, out free);
+        Check(total == 917504 && free > 0 && free < total, "全体と空き: " + total + " / " + free);
+        var byName = ef.ToDictionary(f => f.Name.ToUpperInvariant());
+        Check(byName.ContainsKey("AIRDESK.BAS") && byName["AIRDESK.BAS"].System && byName["AIRPC.APP"].System, "AirDesk のファイル");
+        var cat2 = new Catalog(); cat2.Apps.Add(new ShelfApp { Id = "GAME", Title = "GAME" });
+        var cl = EseramContents.Classify(new[] { new KeyValuePair<string, long>("GAME.APP", 10), new KeyValuePair<string, long>("GAME.DAT", 10), new KeyValuePair<string, long>("FDDLINK.BIN", 10), new KeyValuePair<string, long>("DCPY.STS", 10), new KeyValuePair<string, long>("XYZ.TXT", 10) }, cat2, null);
+        Check(cl.Count(x => x.AppId == "GAME") == 2 && cl.Count(x => x.AppId == "FDDLINK") == 2 && cl.Single(x => x.Name == "XYZ.TXT").Use == EseramContents.UseOther, "アプリのファイルとその他");
+        var kc = PcShare.Cache.Load(c);
+        kc.Set(new PcShare.CacheEntry { Name = "AF000001.BIN", Path = "C:/x/GAME.BIN", Size = 3 });
+        kc.Save(c);
+        c.PutFile("AF000001.BIN", new byte[] { 1, 2, 3 });
+        var cachedFiles = EseramContents.Read(c, out total, out free).Where(f => f.Cached).ToList();
+        Check(cachedFiles.Count > 0 && cachedFiles.All(f => f.Detail.Length > 0), "PC フォルダの保管 (元のパス付き): " + cachedFiles.Count);
+        Check(Throws(() => EseramContents.Delete(c, new[] { byName["AIRDESK.BAS"] })).Contains("消せません") && c.GetFile("AIRDESK.BAS") != null, "AirDesk のファイルは消さない");
+        EseramContents.Delete(c, new[] { cachedFiles[0] });
+        Check(c.GetFile(cachedFiles[0].Name) == null && PcShare.Cache.Load(c).Find(cachedFiles[0].Name) == null, "保管を消すと目録からも外す");
+
         Console.WriteLine(fail == 0 ? "all passed" : fail + " failed");
         return fail == 0 ? 0 : 1;
     }
