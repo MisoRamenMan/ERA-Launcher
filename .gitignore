@@ -4,3 +4,6 @@ build/
 
 # sjasmplus に付属のサンプル (使わない)
 tools/sjasmplus/examples/
+
+# 配布用 zip (tools/make-dist.ps1)
+dist/

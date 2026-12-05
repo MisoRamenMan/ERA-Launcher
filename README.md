@@ -172,3 +172,16 @@ AirDeck のアプリの「MSX側を準備…」など、ほかのアプリのセ
 ```
 
 BASIC の簡易チェックと、モックの ESERAMair を相手にした動作確認をします。
+
+## 配布用の zip
+
+```powershell
+.\tools\make-dist.ps1
+```
+
+ビルドとテストをしてから `dist\ERA-Launcher-<版>.zip` を作ります（`ERALauncher.exe`、`はじめにお読みください.txt`（`docs\user-guide.txt`）、`LICENSE.md`）。
+
+## ライセンス
+
+PolyForm Noncommercial License 1.0.0（`LICENSE.md`）。個人での利用・改造・再配布は自由、販売など商用での利用はできません。同梱の sjasmplus は元のライセンスです（`THIRD-PARTY-NOTICES.md`）。
+Copyright (c) 2026 MisoRamenMan
