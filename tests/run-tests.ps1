@@ -56,7 +56,7 @@ try {
     $ab = FileBytes $d 'AIRDESK.BAS'
     Check ($ab[-1] -eq 0x1A -and $ab[-2] -eq 10 -and $ab[-3] -eq 13) 'install: AIRDESK.BAS は CRLF + 1Ah'
     Check ([Array]::IndexOf($ab, [byte]0xB1) -ge 0) 'install: 半角カナが 1 バイトの MSX コード'
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nAIRPC,PC ﾉ ﾌｫﾙﾀﾞ`r`n") 'install: ランチャーにはファイラーだけ (待ち 3 秒)'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nAIRPC,PCﾌｫﾙﾀﾞ`r`n") 'install: ランチャーにはファイラーだけ (待ち 3 秒)'
 
     # 2 回目の install は BAK を作り直さない
     $out = AD install
@@ -73,7 +73,7 @@ try {
     $d = Dump
     Check ((FileBytes $d 'TEST.BIN').Length -eq 100) 'add: アプリのファイルを書き込む'
     Check ((Text $d 'TEST1.APP') -eq "10 CLEAR 200,&HA000:BLOAD`"TEST.BIN`",R`r`n20 ON ERROR GOTO 30:OPEN `"AIRDESK.MEM`" FOR INPUT AS #1:INPUT #1,H!:CLOSE #1:CLEAR 200,H!:RUN `"AIRDESK.BAS`"`r`n30 RUN `"AIRDESK.BAS`"`r`n" + [char]0x1A) 'add: 起動ファイル (戻るとランチャーに戻る)'
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nAIRPC,PC ﾉ ﾌｫﾙﾀﾞ`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: ランチャーに 2 つ並ぶ'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nAIRPC,PCﾌｫﾙﾀﾞ`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: ランチャーに 2 つ並ぶ'
 
     # もう一度 add しても重複しない (最新版の書き直し)
     [IO.File]::WriteAllBytes((Join-Path $tmp 'proj\build\TEST.BIN'), [byte[]](1..120))
@@ -91,7 +91,7 @@ try {
 
     $out = AD remove TEST2
     $d = Dump
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n5`r`nAIRPC,PC ﾉ ﾌｫﾙﾀﾞ`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`n") 'remove: ランチャーから外し、自動起動も解除'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n5`r`nAIRPC,PCﾌｫﾙﾀﾞ`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`n") 'remove: ランチャーから外し、自動起動も解除'
     Check ($null -eq (FileBytes $d 'TEST2.APP')) 'remove: 起動ファイルを消す'
 
     # 全角のタイトルは断る

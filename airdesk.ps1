@@ -368,10 +368,12 @@ switch ($Command.ToLower()) {
         Send-EseramFile 'AIRPC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRPC.BAS') 'src\AIRPC.BAS')
         Send-EseramFile 'AIRPC.APP' (New-Launcher ([pscustomobject]@{ Boot = 'RUN"AIRPC.BAS"'; Ini = 'AIRPC' }))
         $cat = Read-Catalog
-        if (-not ($cat.Apps | Where-Object { $_.Id -eq 'AIRPC' })) {
-            $cat.Apps.Insert(0, [pscustomobject]@{ Id = 'AIRPC'; Title = 'PC ﾉ ﾌｫﾙﾀﾞ' })
+        $pc = $cat.Apps | Where-Object { $_.Id -eq 'AIRPC' } | Select-Object -First 1
+        if (-not $pc) {
+            $cat.Apps.Insert(0, [pscustomobject]@{ Id = 'AIRPC'; Title = 'PCﾌｫﾙﾀﾞ' })
             Write-Catalog $cat
         }
+        elseif ($pc.Title -ne 'PCﾌｫﾙﾀﾞ') { $pc.Title = 'PCﾌｫﾙﾀﾞ'; Write-Catalog $cat }   # 名前を変えたとき (PC ﾉ ﾌｫﾙﾀﾞ → PCﾌｫﾙﾀﾞ)
         Write-Host 'ランチャーを入れました。次は .\airdesk.ps1 add apps\*.ini でアプリを登録してください。' -ForegroundColor Green
     }
     { $_ -in 'add', 'push' } {

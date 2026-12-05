@@ -103,7 +103,7 @@ public class PcShare
 
     void Handle(int seq, string cmd, string arg)
     {
-        if (!Directory.Exists(Root)) throw new UserError("共有するフォルダが見つかりません: " + Root, "PC ﾉ ﾌｫﾙﾀﾞｶﾞ ﾐﾂｶﾘﾏｾﾝ");
+        if (!Directory.Exists(Root)) throw new UserError("共有するフォルダが見つかりません: " + Root, "PCﾌｫﾙﾀﾞｶﾞ ﾐﾂｶﾘﾏｾﾝ");
         if (!Directory.Exists(Path.Combine(Root, cur))) { cur = ""; page = 0; }
         int n;
         switch (cmd)

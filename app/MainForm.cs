@@ -30,7 +30,7 @@ public class MainForm : Form
     ProgressBar progress;
     readonly List<Control> actionControls = new List<Control>();
     readonly List<ToolStripItem> actionItems = new List<ToolStripItem>();
-    bool busy;
+    bool busy, clockBusy;
     Catalog shelf;                  // 最後に読んだランチャー (null = まだない / 読めていない)
 
     static readonly Color Accent = Color.FromArgb(0, 90, 170);
@@ -58,7 +58,18 @@ public class MainForm : Form
         // AutoSize のままだと文字が空のとき幅がほぼ 0 になり、入力できなくなる
         var hostHost = new ToolStripControlHost(hostBox) { AutoSize = false, Width = 160 };
         var checkBtn = new ToolStripButton("接続確認") { ToolTipText = "ESERAMair につないで、ランチャーを読み直す (F5)" };
-        checkBtn.Click += (s, e) => RefreshShelf();
+        checkBtn.Click += (s, e) => RefreshShelf(false, true);
+        // MSX は時計の電池がないこともあり、電源を入れ直すと時刻が消える。2 分ごとに PC の時刻 (Windows がネットで合わせたもの) を送り直す
+        var clockTimer = new System.Windows.Forms.Timer { Interval = 120000 };
+        clockTimer.Tick += async (s, e) =>
+        {
+            if (busy || clockBusy || shelf == null) return;
+            clockBusy = true;
+            string h = hostBox.Text;
+            try { await Task.Run(() => { try { new LauncherLink(new EseramClient(h)).SetTime(); } catch { } }); }
+            finally { clockBusy = false; }
+        };
+        clockTimer.Start();
         freeLabel = new ToolStripLabel("") { ForeColor = Color.DimGray };
         var helpBtn = new ToolStripButton("？") { Alignment = ToolStripItemAlignment.Right, ToolTipText = "使い方" };
         helpBtn.Click += (s, e) => ShowHelp();
@@ -188,7 +199,7 @@ public class MainForm : Form
         var page = new TabPage("PC フォルダ") { Padding = new Padding(12), UseVisualStyleBackColor = true };
         var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
         flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(0, 0, 0, 12), ForeColor = Color.FromArgb(60, 60, 70),
-            Text = "PC のフォルダを、MSX のランチャーの「PC ﾉ ﾌｫﾙﾀﾞ」から見られるようにします (共有している間、この画面を開いておいてください)。\n" +
+            Text = "PC のフォルダを、MSX のランチャーの「PCﾌｫﾙﾀﾞ」から見られるようにします (共有している間、この画面を開いておいてください)。\n" +
                    "MSX で選んだ BAS / BIN はその時だけ ESERAMair に送って起動します。一度送ったファイルは ESERAMair に残し、空きが足りなくなったら古いものから消します。DSK は FDD に書き込みます。" });
         flow.Controls.Add(MakeHeading("共有するフォルダ"));
         var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
@@ -479,7 +490,7 @@ public class MainForm : Form
         string bas = ResourceText("AIRPC.BAS");
         if (await RunOp("MSX 側を準備", c => new Shelf(c).InstallPcFolder(bas)))
         {
-            Log("ランチャーに「PC ﾉ ﾌｫﾙﾀﾞ」を入れました");
+            Log("ランチャーに「PCﾌｫﾙﾀﾞ」を入れました");
             RefreshShelf();
         }
     }
@@ -550,9 +561,10 @@ public class MainForm : Form
     static string ResourceText(string name) { return Encoding.UTF8.GetString(Resource(name)); }
 
     // ---------------------------------------------------------------- ランチャー
-    async void RefreshShelf(bool quiet = false)
+    // syncClock: ランチャーの右上の時計も PC の時刻に合わせる (起動時と「接続確認」だけ。メニュー画面でないと 3 秒待つため)
+    async void RefreshShelf(bool quiet = false, bool syncClock = false)
     {
-        Catalog cat = null; bool ours = false; long free = 0;
+        Catalog cat = null; bool ours = false; long free = 0; bool timeSet = false;
         var missing = new HashSet<string>();
         bool ok = await RunOp("接続確認", c =>
         {
@@ -561,10 +573,12 @@ public class MainForm : Form
             cat = sh.Read();
             ours = sh.AutoexecIsOurs();
             if (cat != null) foreach (var a in cat.Apps) if (!sh.HasLauncher(a.Id)) missing.Add(a.Id);
+            if (syncClock && cat != null && ours) try { timeSet = new LauncherLink(c).SetTime(); } catch { }
         }, quiet);
         if (!ok) { freeLabel.Text = ""; return; }
         freeLabel.Text = string.Format("空き {0}KB", free / 1024);
         ShowShelf(cat, missing);
+        if (timeSet) Log("MSX の時計を " + DateTime.Now.ToString("HH:mm") + " に合わせました");
         if (cat == null) SetStatus("ESERAMair につながりました。ランチャーがまだありません。「ランチャーを入れる…」から始めてください", true);
         else if (!ours) SetStatus("AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。「ランチャーを入れる…」で戻せます", true);
         else SetStatus(string.Format("ESERAMair につながりました。ランチャーに {0} 個のアプリがあります", cat.Apps.Count));
@@ -733,7 +747,7 @@ public class MainForm : Form
             "  AIRDESK.BAS … ランチャーのメニュー\n" +
             "  AIRDESK.CAT … ランチャーの中身 (もうあればそのまま)\n" +
             "  FDD リンク … ESERAMair に入れます (PC から起動するので、ランチャーの一覧には出ません)\n" +
-            "  PC ﾉ ﾌｫﾙﾀﾞ … PC のフォルダを MSX から見る (AIRPC.BAS)\n\n" +
+            "  PCﾌｫﾙﾀﾞ … PC のフォルダを MSX から見る (AIRPC.BAS)\n\n" +
             "今の AUTOEXEC.BAS がほかのアプリのものなら、AUTOEXEC.BAK として残します。\n" +
             "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\n入れますか？",
             AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
@@ -898,7 +912,7 @@ public class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (keyData == Keys.F5) { RefreshShelf(); return true; }
+        if (keyData == Keys.F5) { RefreshShelf(false, true); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -970,7 +984,7 @@ public class MainForm : Form
         }
         var f = new MainForm(data);
         if (host != null) f.hostBox.Text = host;
-        f.Shown += (s, e) => f.RefreshShelf(true);
+        f.Shown += (s, e) => f.RefreshShelf(true, true);
         string ps, pf;
         if (snap == null && f.settings.TryGetValue("pcShare", out ps) && ps == "1" && f.settings.TryGetValue("pcFolder", out pf) && Directory.Exists(pf))
             f.Shown += (s, e) => f.StartShare(false);

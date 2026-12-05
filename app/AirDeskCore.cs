@@ -327,7 +327,7 @@ public class AppDef
     public const string PcFolderId = "AIRPC";
     public static AppDef PcFolder()
     {
-        return new AppDef { Id = PcFolderId, Title = "PC ﾉ ﾌｫﾙﾀﾞ", Boot = "RUN\"AIRPC.BAS\"", Ini = "(ERA Launcher に内蔵)" };
+        return new AppDef { Id = PcFolderId, Title = "PCﾌｫﾙﾀﾞ", Boot = "RUN\"AIRPC.BAS\"", Ini = "(ERA Launcher に内蔵)" };
     }
 }
 
@@ -414,11 +414,13 @@ public class Shelf
         c.PutFile("AIRPC.BAS", MsxText.Basic(airpcBas, "AIRPC.BAS"));
         c.PutFile(pc.Id + ".APP", pc.Launcher());
         var cat = Read() ?? new Catalog();
-        if (cat.Find(pc.Id) == null)
+        var have = cat.Find(pc.Id);
+        if (have == null)
         {
             cat.Apps.Insert(0, new ShelfApp { Id = pc.Id, Title = pc.Title });
             Write(cat);
         }
+        else if (have.Title != pc.Title) { have.Title = pc.Title; Write(cat); }   // 名前を変えたとき (PC ﾉ ﾌｫﾙﾀﾞ → PCﾌｫﾙﾀﾞ)
     }
 
     // アプリを登録して、ファイルを書き込む (登録済みなら最新版に書き直す)
@@ -779,6 +781,9 @@ public class LauncherLink
 
     // 大きなファイルを書き込む間、ランチャーに依頼を見に行かせない (読み込みと重なると ESERAMair が止まることがあるため)
     public bool Hold(int seconds) { return Ask("HOLD " + Math.Max(1, Math.Min(300, seconds)), 4000) == "HOLD"; }
+
+    // MSX の時計 (MSX2 の RTC) を PC の時刻 (Windows がネットで合わせたもの) に合わせる。"TIME HH:MM:SS YY/MM/DD"。ランチャーのメニュー画面のときだけ "OK" が返る
+    public bool SetTime(int timeoutMs = 3000) { return Ask("TIME " + DateTime.Now.ToString("HH:mm:ss yy/MM/dd", System.Globalization.CultureInfo.InvariantCulture), timeoutMs) == "OK"; }
 
     // 動いているアプリに終わってもらう。"OK" (対応したアプリが終わった) / "FDD" (FDD リンクを終わらせた) / "MENU" (ランチャーのメニュー画面) / null (返事なし)
     public static string QuitApp(EseramClient c)
