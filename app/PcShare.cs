@@ -1,4 +1,4 @@
-﻿// PC のフォルダを MSX のファイラー (AIRPC.BAS) に見せる。ESERAMair はキャッシュとして使う。
+﻿// PC のフォルダを MSX のファイラー (AIRDESK.BIN の PCﾌｫﾙﾀﾞ 画面、入口は AIRPC.BAS) に見せる。ESERAMair はキャッシュとして使う。
 //
 //  MSX -> PC: AIRFS.REQ "AIRFS <seq> LIST <ページ|-1>" (-1 = 今のページ) / "OPEN <番号>" (フォルダに入る) / "UP"
 //                       "RUN <番号>" (BAS / BIN を起動) / "COPY <番号>" (ファイルを FDD にコピー) / "FDD <番号>" (DSK を FDD に書く)
@@ -25,7 +25,7 @@ public class PcShare
 {
     readonly EseramClient c;
     public readonly string Root;
-    public const int MsxPageSize = 18;      // AIRPC.BAS の 1 画面の行数
+    public const int MsxPageSize = 16;      // MSX の PCﾌｫﾙﾀﾞ の 1 画面の行数 (src/airfiler.inc の FROWS と同じ)
     public int PageSize = MsxPageSize;
     public int GraceMs = 2000;              // WAIT を返してから書き始めるまで (MSX が WAIT を読んで待ちに入るまで)
     public int PollMs = 1000;
@@ -183,7 +183,7 @@ public class PcShare
         return s.Length > 31 ? s.Substring(0, 30) + "~" : s;
     }
 
-    // MSX のメニューに出る操作 (AIRPC.BAS の 3000 行と合わせる)
+    // MSX のメニューに出る操作 (src/airfiler.inc の mt_bin などと合わせる)
     public static string Actions(Entry e, long maxFile)
     {
         switch (e.Kind)

@@ -410,8 +410,12 @@ public class Shelf
     }
 
     // ファイラー (AIRPC.BAS と AIRPC.APP) を書き込み、ランチャーになければ先頭に登録する
-    public void InstallPcFolder(string airpcBas)
+    //  PCﾌｫﾙﾀﾞ の画面はランチャー本体 (AIRDESK.BIN と入口の AIRDESK.BAS) にあるので、渡されればそれも書く
+    //  (AIRPC.BAS だけ新しくすると、古い AIRDESK.BIN はランチャーの一覧に戻ってしまう)
+    public void InstallPcFolder(string airpcBas, byte[] airdeskBin = null, string airdeskBas = null)
     {
+        if (airdeskBin != null) c.PutFile("AIRDESK.BIN", airdeskBin);
+        if (airdeskBas != null) c.PutFile("AIRDESK.BAS", MsxText.Basic(airdeskBas, "AIRDESK.BAS"));
         var pc = AppDef.PcFolder();
         c.PutFile("AIRPC.BAS", MsxText.Basic(airpcBas, "AIRPC.BAS"));
         c.PutFile(pc.Id + ".APP", pc.Launcher());

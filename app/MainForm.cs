@@ -487,8 +487,9 @@ public class MainForm : Form
 
     async Task InstallPcFolder()
     {
-        string bas = ResourceText("AIRPC.BAS");
-        if (await RunOp("MSX 側を準備", c => new Shelf(c).InstallPcFolder(bas)))
+        string bas = ResourceText("AIRPC.BAS"), deskBas = ResourceText("AIRDESK.BAS");
+        byte[] deskBin = Resource("AIRDESK.BIN");
+        if (await RunOp("MSX 側を準備", c => new Shelf(c).InstallPcFolder(bas, deskBin, deskBas)))
         {
             Log("ランチャーに「PCﾌｫﾙﾀﾞ」を入れました");
             RefreshShelf();

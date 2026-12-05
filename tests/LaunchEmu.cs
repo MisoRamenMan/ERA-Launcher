@@ -1,5 +1,5 @@
 // AIRDESK.BIN (ERA Launcher のメニュー、MSX2 / SCREEN 7) を Z80 エミュレータで動かして確かめる。
-//  usage: LaunchEmu.exe <AIRDESK.BIN> <airdesk.sym> <PNG を書くフォルダ>
+//  usage: LaunchEmu.exe <AIRDESK.BIN> <airdesk.sym> <PNG を書くフォルダ>  (PCﾌｫﾙﾀﾞ の画面 airfiler.inc も、PC 役をまねて確かめる)
 //  まねるもの: VDP (VRAM 128KB、レジスタ、パレット、HMMV)、RTC (B4h/B5h)、BIOS (キー・スティック・RDSLT・ENASLT・WRTVDP)、
 //  BDOS (FCB のファイル、_ALLOC、Nextor の _GDRVR / _GDLI)、スロット 2 の SCC カートリッジ (SCC-I)。
 //  文字は Windows の MS ゴシックで作った代わりのフォント (MSX の文字そのものではない)。
@@ -81,7 +81,9 @@ public static class LaunchEmu
         Check(Row(2).Contains("13%"), "使用率: " + Row(2).Trim());
         Check(Row(3).Contains("A:ESERAMair") && Row(3).Contains("B:FDD"), "ドライブ: " + Row(3).Trim());
         Check(Row(4).Contains("1:ESERAMair") && Row(4).Contains("2:SCC ｶｰﾄﾘｯｼﾞ"), "スロット: " + Row(4).Trim());
-        Check(Row(4).Contains("MSX2+"), "機種");
+        Check(Row(4).Contains("MSX2+ 128KB"), "機種と本体のメモリ: " + Row(4).Substring(71).Trim());
+        Check(mapSeg == 2 && mapRam[2 * 0x4000] == 0x77 && page1 == 0, "メモリを調べたあとセグメント・中身・スロットを元に戻す");
+        Check(Row(0).IndexOf("<< ERA Launcher >>") == 33, "ロゴは真ん中: " + Row(0).IndexOf("<< ERA Launcher >>"));
         Check(Row(6).Contains("ﾅｼ") && Row(6).Contains(" 0 ﾋﾞｮｳ") && Row(6).Contains("  4 ｺ"), "自動起動など: " + Row(6).Trim());
         Check(Row(8).Contains("PCﾌｫﾙﾀﾞ") && Row(9).Contains("AirDeck") && Row(9).Contains("SCC ﾌﾟﾚｲﾔｰ") && Row(9).Contains("AIRDECK"), "一覧: " + Row(9).Trim());
         Check((gat[8, 6] & 15) == 13 && (gat[9, 6] & 15) == 4, "カーソルの行は桃色");
@@ -164,8 +166,178 @@ public static class LaunchEmu
         Boot(null);
         Run(10);
         Check(exited && Mem(0x9002) == 2, "AIRDESK.CAT がなければ 2 で戻る");
+
+        // ---- PCﾌｫﾙﾀﾞ (AIRPC.BAS が DA02h に "PC" を書いて起動したとき)
+        BootFiler(true);
+        Run(150);
+        Check(!exited && Mem(0xDA02) == 0 && Mem(0xDA03) == 0, "PCﾌｫﾙﾀﾞ で待つ (DA02h の印は消す)");
+        Check(Row(0).Contains("ERA Launcher") && Row(1).Contains("773KB") && Row(3).Contains("B:FDD") && Row(4).Contains("2:SCC ｶｰﾄﾘｯｼﾞ"), "上はランチャーと同じ: " + Row(1).Trim());
+        Check(Row(6).Contains("PCﾌｫﾙﾀﾞ") && gch[6, 2] == 0x0E && Row(6).Contains(@"ﾊﾞｼｮ: \ "), "6 行目は PCﾌｫﾙﾀﾞ と場所: " + Row(6).Trim());
+        Check(Row(6).Contains("ﾍﾟｰｼﾞ: 1/3") && Row(6).Contains("ｺｳﾓｸ: 37 ｺ"), "ページ・項目数: " + Row(6).Trim());
+        Check(pcReqs.Count == 1 && pcReqs[0] == "AIRFS 1 LIST -1", "最初に LIST -1: " + string.Join(" / ", pcReqs));
+        Check(Row(8).Contains("GAMES") && Row(8).Contains("<DIR>") && Row(10).Contains("HELLO.BAS") && Row(10).Contains("BAS") && Row(23).Contains("FILE09.TXT"), "一覧: " + Row(10).Trim());
+        Check((gat[8, 6] & 15) == 13 && (gat[9, 6] & 15) == 4, "カーソルの行は桃色");
+        Check(gch[23, 83] == 0x0C && gch[8, 83] == 0x20, "次のページがある印");
+        Check(Row(25).Contains("ﾋﾗｸ") && Row(25).Contains("ﾍﾟｰｼﾞ") && Row(25).Contains("ﾓﾄﾞﾙ"), "キーの説明: " + Row(25).Trim());
+        Png("filer.png");
+        for (int i = 0; i < 15; i++) Stick(5);
+        Check((gat[23, 6] & 15) == 13, "下でカーソルが動く");
+        Stick(5);
+        Run(100);
+        Check(Row(6).Contains("2/3") && Row(8).Contains("FILE10.TXT") && (gat[8, 6] & 15) == 13, "最後の行の下で次のページ: " + Row(8).Trim());
+        Stick(1);
+        Run(100);
+        Check(Row(6).Contains("1/3") && (gat[23, 6] & 15) == 13, "先頭の行の上で前のページの最後へ");
+        Stick(3);
+        Run(100);
+        Stick(3);
+        Run(100);
+        Check(Row(6).Contains("3/3") && Row(8).Contains("FILE26.TXT") && Row(12).Contains("FILE30.TXT") && Row(13).Trim() == "" && gch[8, 83] == 0x0B, "右でページを進める: " + Row(8).Trim());
+        Check(pcReqs.Last().EndsWith("LIST 2"), "LIST 2: " + pcReqs.Last());
+
+        // フォルダに入る・戻る
+        BootFiler(true);
+        Run(150);
+        Key(13);
+        Run(100);
+        Check(Row(6).Contains(@"\GAMES") && Row(8).Contains("..") && Row(9).Contains("ｹﾞｰﾑ.ROM") && Row(9).Contains("ROM"), "RET でフォルダに入る: " + Row(9).Trim());
+        Check(pcReqs.Last() == "AIRFS 2 OPEN 0", "OPEN 0: " + pcReqs.Last());
+        Key(8);
+        Run(100);
+        Check(Row(6).Contains(@"ﾊﾞｼｮ: \ ") && Row(8).Contains("GAMES"), "BS で上のフォルダへ");
+        Check(pcReqs.Last() == "AIRFS 3 UP", "UP: " + pcReqs.Last());
+
+        // ファイルの操作 (BAS を起動)
+        Stick(5); Stick(5);
+        Key(13);
+        Run(5);
+        Check(Rows().Any(r => r.Contains("ｷﾄﾞｳ ｽﾙ")) && Rows().Any(r => r.Contains("FDD ﾆ ｺﾋﾟｰ ｽﾙ")) && Rows().Any(r => r.Contains("ﾔﾒﾙ")), "BAS の操作を選ぶ枠");
+        Check(Rows().Any(r => r.Contains("HELLO.BAS") && r.Contains("#")), "枠にファイル名");
+        Png("filer-menu.png");
+        Key(27);
+        Run(5);
+        Check(!Rows().Any(r => r.Contains("ｷﾄﾞｳ ｽﾙ")) && Row(10).Contains("HELLO.BAS"), "ESC で枠を閉じる");
+        Key(13);
+        Run(5);
+        Key(13);
+        Run(300);
+        Check(pcReqs.Last() == "AIRFS 4 RUN 2", "RUN 2: " + pcReqs.Last());
+        Check(exited && Mem(0x9002) == 3 && Str(0x9003) == "RUN" && Str(0x900C) == "HELLO.BAS", "WAIT のあと RUN で 3 を置いて BASIC へ");
+        Check(pal[4] == 0x117, "パレットを元に戻す (PCﾌｫﾙﾀﾞ)");
+
+        // DSK を FDD に書く
+        BootFiler(true);
+        Run(150);
+        for (int i = 0; i < 4; i++) Stick(5);
+        Key(13);
+        Run(5);
+        Check(Rows().Any(r => r.Contains("FDD ﾆ ｶｷｺﾑ")) && !Rows().Any(r => r.Contains("FDD ﾆ ｺﾋﾟｰ")), "DSK の操作");
+        Key(13);
+        Run(150);
+        Check(exited && Mem(0x9002) == 3 && Str(0x9003) == "FDD" && Str(0x900C) == "DISK1.DSK", "FDD に書く");
+        // そのほかのファイルはコピーだけ。2 ページ目の番号は 16 から
+        BootFiler(true);
+        Run(150);
+        for (int i = 0; i < 6; i++) Stick(5);
+        Key(13);
+        Run(5);
+        Key(13);
+        Run(150);
+        Check(exited && Str(0x9003) == "COPY" && Str(0x900C) == "README.TXT", "TXT は FDD にコピー");
+        BootFiler(true);
+        Run(150);
+        Stick(3);
+        Run(100);
+        Stick(5);
+        Key(13);
+        Run(5);
+        Key(13);
+        Run(150);
+        Check(pcReqs.Last() == "AIRFS 3 COPY 17" && Str(0x900C) == "FILE11.TXT", "2 ページ目の 2 行目は 17 番: " + pcReqs.Last());
+
+        // ESC でランチャーの一覧へ、RET でまた PCﾌｫﾙﾀﾞ
+        BootFiler(true);
+        Run(150);
+        Key(27);
+        Run(5);
+        Check(!exited && Row(8).Contains("PCﾌｫﾙﾀﾞ") && Row(6).Contains("ｼﾞﾄﾞｳｷﾄﾞｳ"), "ESC でランチャーの一覧");
+        Key(13);
+        Run(150);
+        Check(!exited && Row(6).Contains("ﾊﾞｼｮ") && Row(8).Contains("GAMES"), "ランチャーで PCﾌｫﾙﾀﾞ を選ぶと BASIC に戻らずに開く");
+        // PC からの依頼
+        Req(20, "QUIT");
+        Check(Sts() == "AIRDESK 20 OK" && Row(8).Contains("PCﾌｫﾙﾀﾞ") && !exited, "QUIT でランチャーの一覧へ");
+        Req(21, "RUN AIRPC");
+        Run(100);
+        Check(Sts() == "AIRDESK 21 OK" && Row(6).Contains("ﾊﾞｼｮ"), "PC からの RUN AIRPC で PCﾌｫﾙﾀﾞ");
+        Req(22, "RUN AIRDECK");
+        Check(Sts() == "AIRDESK 22 OK" && exited && Mem(0x9002) == 1 && Str(0x9003) == "AIRDECK", "PCﾌｫﾙﾀﾞ でも RUN でアプリを起動");
+
+        // PC が答えないとき
+        BootFiler(false);
+        Run(800);
+        Check(Row(24).Contains("ｺﾀｴﾏｾﾝ") && Row(24).Contains("RET:ﾓｳｲﾁﾄﾞ") && Row(9).Contains("ﾅﾆﾓ"), "PC が答えない: " + Row(24).Trim());
+        Png("filer-none.png");
     }
 
+
+    // ---------------------------------------------------------------- PCﾌｫﾙﾀﾞ と、それに答える PC (PcShare.cs のまね)
+    static bool pcOn;
+    static int pcLast, pcPage, pcDelay, pcPendSeq;
+    static string pcDir, pcPending;
+    static List<string> pcReqs = new List<string>();
+
+    static void BootFiler(bool pc)
+    {
+        Boot(Cat("", 0, Apps));
+        cpu.Mem[0xDA02] = (byte)'P'; cpu.Mem[0xDA03] = (byte)'C';
+        pcOn = pc;
+    }
+    static IEnumerable<string> Rows() { return Enumerable.Range(0, 26).Select(Row); }
+
+    static List<string> PcEntries()
+    {
+        if (pcDir == "GAMES") return new List<string> { "U..", "Rｹﾞｰﾑ.ROM" };
+        var l = new List<string> { "DGAMES", "DMUSIC", "BHELLO.BAS", "NSHOOT.BIN", "KDISK1.DSK", "RGAME.ROM", "-README.TXT" };
+        for (int i = 1; i <= 30; i++) l.Add("-FILE" + i.ToString("00") + ".TXT");
+        return l;
+    }
+    static void PcSts(int seq, string t) { files["AIRFS.STS"] = sjis.GetBytes("AIRFS " + seq + " " + t + "\r\n"); }
+    static void PcLst()
+    {
+        var l = PcEntries();
+        int pages = Math.Max(1, (l.Count + 15) / 16);
+        pcPage = Math.Max(0, Math.Min(pcPage, pages - 1));
+        var sb = new StringBuilder("AIRFS1\r\n\\" + pcDir + "\r\n" + pcPage + "," + pages + "," + l.Count + "\r\n");
+        foreach (var e in l.Skip(pcPage * 16).Take(16)) sb.Append(e).Append("\r\n");
+        files["AIRFS.LST"] = sjis.GetBytes(sb.ToString());
+    }
+    static void PcTick()
+    {
+        if (!pcOn) return;
+        if (pcPending != null && --pcDelay <= 0) { PcSts(pcPendSeq, pcPending); pcPending = null; }
+        byte[] b;
+        if (!files.TryGetValue("AIRFS.REQ", out b)) return;
+        string s = Encoding.ASCII.GetString(b).Trim();
+        var p = s.Split(' ');
+        int seq;
+        if (p.Length < 3 || p[0] != "AIRFS" || !int.TryParse(p[1], out seq) || seq == pcLast) return;
+        pcLast = seq;
+        pcReqs.Add(s);
+        int n = -1;
+        if (p.Length > 3) int.TryParse(p[3], out n);
+        var list = PcEntries();
+        switch (p[2])
+        {
+            case "LIST": if (n >= 0) pcPage = n; PcLst(); PcSts(seq, "LIST"); break;
+            case "UP": pcDir = ""; pcPage = 0; PcLst(); PcSts(seq, "LIST"); break;
+            case "OPEN": pcDir = list[n][0] == 'U' ? "" : list[n].Substring(1); pcPage = 0; PcLst(); PcSts(seq, "LIST"); break;
+            case "RUN": PcSts(seq, "WAIT 1"); pcPending = "RUN"; pcPendSeq = seq; pcDelay = 90; break;
+            case "COPY": PcSts(seq, "RUN"); break;
+            case "FDD": PcSts(seq, "FDD"); break;
+            default: PcSts(seq, "ERR ﾀﾞﾒ"); break;
+        }
+    }
     // ---------------------------------------------------------------- 操作
     static void Run(int n)
     {
@@ -182,6 +354,7 @@ public static class LaunchEmu
                 int j = cpu.Mem[0xFC9E] | cpu.Mem[0xFC9F] << 8;
                 j++;
                 cpu.Mem[0xFC9E] = (byte)j; cpu.Mem[0xFC9F] = (byte)(j >> 8);
+                PcTick();
             }
             if (++guard > 400000000) throw new Exception("止まらない");
         }
@@ -208,12 +381,14 @@ public static class LaunchEmu
         files = new Dictionary<string, byte[]>();
         if (cat != null) files["AIRDESK.CAT"] = sjis.GetBytes(cat);
         keys = new Queue<byte>();
+        pcOn = false; pcLast = 0; pcPage = 0; pcDir = ""; pcPending = null; pcReqs.Clear();
         stick = 0; trig = false; exited = false; dta = 0x80;
         vram = new byte[0x20000]; vreg = new byte[64]; vlatch = -1; vaddr = 0;
         pal = new[] { 0x000, 0x000, 0x161, 0x373, 0x117, 0x237, 0x511, 0x267, 0x711, 0x733, 0x661, 0x664, 0x141, 0x625, 0x555, 0x777 };
         rtc = new byte[64]; rtcReg = 0; rtcMode = 0;
         sccRam = new byte[0x10000]; sccRam[0] = 0x5A; sccMode = 0; sccBank = new[] { 0, 1, 2, 3 };
         page1 = 0; page2 = 3;
+        mapSeg = 2; mapRam = new byte[8 * 0x4000]; mapRam[2 * 0x4000] = 0x77;
         gch = new byte[26, 85]; gat = new byte[26, 85];
         for (int r = 0; r < 26; r++) for (int c = 0; c < 85; c++) gch[r, c] = 0x20;
         int start = bin[1] | bin[2] << 8;
@@ -235,15 +410,23 @@ public static class LaunchEmu
     }
 
     // ---------------------------------------------------------------- メモリ (スロット 2 = SCC-I)
+    // 本体 RAM (スロット 3) のマッパー 128KB: ページ 1 をスロット 3 にしたとき、ポート FDh のセグメントが見える
+    //  (セグメント 0 / 1 はページ 3 / 2 と同じ RAM)
+    static int mapSeg = 2;
+    static byte[] mapRam = new byte[8 * 0x4000];
+    static bool Map(int a) { return a >= 0x4000 && a < 0x8000 && page1 == 3; }
+    static int MapAddr(int a, out byte[] arr) { int s = mapSeg & 7, o = a & 0x3FFF; if (s == 0) { arr = cpu.Mem; return 0xC000 + o; } if (s == 1) { arr = cpu.Mem; return 0x8000 + o; } arr = mapRam; return s * 0x4000 + o; }
     static bool Scc(int a) { return (a >= 0x4000 && a < 0x8000 && page1 == SccSlot) || (a >= 0x8000 && a < 0xC000 && page2 == SccSlot); }
     static byte Read(int a)
     {
+        if (Map(a)) { byte[] m; int i = MapAddr(a, out m); return m[i]; }
         if (!Scc(a)) return cpu.Mem[a];
         if (a == 0xBFFE || a == 0xBFFF) return 0xFF;
         return sccRam[(sccBank[(a - 0x4000) >> 13] & 7) * 0x2000 + (a & 0x1FFF)];
     }
     static void Write(int a, byte v)
     {
+        if (Map(a)) { byte[] m; int i = MapAddr(a, out m); m[i] = v; return; }
         if (!Scc(a)) { cpu.Mem[a] = v; return; }
         if (a == 0xBFFE || a == 0xBFFF) { sccMode = v; return; }
         int blk = (a - 0x4000) >> 13;
@@ -283,6 +466,7 @@ public static class LaunchEmu
                     if ((vreg[17] & 0x80) == 0) vreg[17] = (byte)((vreg[17] & 0xC0) | ((r + 1) & 0x3F));
                     break;
                 }
+            case 0xFD: mapSeg = v; break;
             case 0xB4: rtcReg = v & 15; break;
             case 0xB5:
                 if (rtcReg == 13) rtcMode = v & 15;
@@ -306,6 +490,9 @@ public static class LaunchEmu
             int dx = vreg[36] | vreg[37] << 8, dy = vreg[38] | vreg[39] << 8, nx = vreg[40] | vreg[41] << 8, ny = vreg[42] | vreg[43] << 8;
             if (dx + nx > 512 || dy + ny > 212 || nx <= 0 || ny <= 0) throw new Exception(string.Format("HMMV が画面の外: {0},{1} {2}x{3}", dx, dy, nx, ny));
             for (int y = dy; y < dy + ny; y++) for (int x = dx / 2; x < (dx + nx) / 2; x++) vram[y * 256 + x] = vreg[44];
+            // 塗った文字の升は空白にする (テストの文字の表も画面に合わせる)
+            for (int cr = (dy + 7) / 8; cr < Math.Min(26, (dy + ny) / 8); cr++)
+                for (int c = (dx + 5) / 6; c < Math.Min(85, (dx + nx) / 6); c++) { gch[cr, c] = 0x20; gat[cr, c] = (byte)(vreg[44] & 15); }
         }
     }
 

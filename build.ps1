@@ -7,6 +7,15 @@ Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force build | Out-Null
 $sjis = [Text.Encoding]::GetEncoding(932)
 
+# include するファイル (src\*.inc) も同じく変換して build\ に置く (アセンブルするファイルと同じフォルダが先に探される)
+foreach ($inc in Get-ChildItem src\*.inc) {
+    $text = [IO.File]::ReadAllText($inc.FullName, [Text.Encoding]::UTF8)
+    foreach ($m in [regex]::Matches(($text -replace '(?m);.*$', ''), '"[^"\r\n]*"')) {
+        if ($sjis.GetByteCount($m.Value) -ne $m.Value.Length) { throw "src\$($inc.Name): 文字列に全角文字があります: $($m.Value)" }
+    }
+    [IO.File]::WriteAllBytes((Join-Path $PSScriptRoot "build\$($inc.Name)"), $sjis.GetBytes($text))
+}
+
 foreach ($name in 'drives', 'fddlink', 'airfd', 'sccrom', 'airdesk') {
     $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$name.asm"), [Text.Encoding]::UTF8)
     # 文字列 ("...") の中に全角文字があったら止める (MSX では 1 バイトずつ表示するため)

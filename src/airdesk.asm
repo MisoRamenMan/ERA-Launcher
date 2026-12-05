@@ -5,7 +5,8 @@
 ;     CLEAR 200,&H8FFF : BLOAD "AIRDESK.BIN",R
 ;  終わると 9002h に結果を置いて BASIC に戻る:
 ;     0 = ESC (BASIC へ)、1 = アプリを起動 (9003h に ID、900Ch にタイトル、どちらも 0 で終わる)、
-;     2 = AIRDESK.CAT がない
+;     2 = AIRDESK.CAT がない、3 = PCﾌｫﾙﾀﾞ から AIRRUN.BAS を起動 (9003h に RUN / COPY / FDD、900Ch にファイル名)
+;  PCﾌｫﾙﾀﾞ (ファイラー) の画面は airfiler.inc。
 ;
 ;  画面: 512x212 ドット・16 色に、6x8 ドットの文字で 85 桁 x 26 行 (FD 風)。
 ;        文字は MSX の文字 (CGTABL) を RAM に写し、01h-1Fh を罫線・アイコンに置き換えて使う。
@@ -90,7 +91,11 @@ G_LEFT      equ 15h         ; ←
 G_RIGHT     equ 16h         ; →
 G_UPA       equ 17h         ; ↑
 G_DNA       equ 18h         ; ↓
-NGLYPH      equ 18h
+G_DOC       equ 19h         ; 書類 (BAS)
+G_DISK      equ 1Ah         ; フロッピー (DSK)
+G_CHIP      equ 1Bh         ; カートリッジ (ROM)
+NGLYPH      equ 1Bh
+MODEF       equ 0DA02h      ; AIRPC.BAS が "PC" を書くと PCﾌｫﾙﾀﾞ の画面から始める
 
         output "build/AIRDESK.BIN"
         org 9000h - 7
@@ -106,6 +111,12 @@ main:   ld (spsave),sp
         ld sp,STACK
         push ix
         push iy
+        ld hl,(MODEF)
+        ld (pcflag),hl
+        ld hl,0
+        ld (MODEF),hl
+        ld hl,l_stk
+        ld (stkfn),hl
         ld hl,p3src
         ld de,P3
         ld bc,p3end - p3start
@@ -117,6 +128,8 @@ main:   ld (spsave),sp
         ld (wdirty),a
         ld (cur),a
         ld (top),a
+        ld (infil),a
+        ld (fquit),a
         call gfx_init
         call cat_load
         jr nc,.ok
@@ -135,6 +148,11 @@ main:   ld (spsave),sp
         xor a
         ld (ir),a
         call cur_auto
+        ld hl,(pcflag)
+        ld de,'C' * 256 + 'P'
+        or a
+        sbc hl,de
+        jp z,filer
         call draw_all
         call trig_now
         ld (lasttrig),a
@@ -187,8 +205,17 @@ loop:   ei
 go_sel: ld a,(napps)
         or a
         jp z,loop
-go_app: ld a,(cur)
+go_app: xor a
+        ld (launch),a
+        ld a,(cur)
         call app_ptrs
+        push hl
+        push de
+        ld de,s_id_pc           ; PCﾌｫﾙﾀﾞ は BASIC に戻らずにこの中で開く
+        call streq
+        pop de
+        pop hl
+        jp z,filer
         push de
         ld de,r_id
         ld b,8
@@ -287,10 +314,22 @@ stick:  xor a
         dec (hl)
         ret nz
         ld (hl),4
-.act:   ld a,(napps)
+.act:   ld a,(laststk)
+        ld hl,(stkfn)
+        jp (hl)
+.rel:   ld a,(wdirty)           ; 待ち時間はキーを離したときに保存する
         or a
         ret z
-        ld a,(laststk)
+        xor a
+        ld (wdirty),a
+        jp cat_save
+
+; ランチャーの一覧でのスティック (A = 方向)
+l_stk:  ld b,a
+        ld a,(napps)
+        or a
+        ret z
+        ld a,b
         cp 1
         jp z,cur_up
         cp 5
@@ -300,12 +339,6 @@ stick:  xor a
         cp 3
         jp z,wait_inc
         ret
-.rel:   ld a,(wdirty)           ; 待ち時間はキーを離したときに保存する
-        or a
-        ret z
-        xor a
-        ld (wdirty),a
-        jp cat_save
 
 cur_up: ld a,(cur)
         or a
@@ -380,6 +413,17 @@ toggle_auto:
 
 ; ---------------------------------------------------------------- 画面
 draw_all:
+        call cls_navy
+        call frame
+        call draw_info
+        call draw_status
+        call draw_list
+        call draw_keys
+        ld a,0FFh
+        ld (clklast),a
+        jp clock
+
+cls_navy:
         ld hl,0
         ld (fx),hl
         ld (fy),hl
@@ -389,15 +433,7 @@ draw_all:
         ld (fh),hl
         ld a,NAVY * 17
         ld (fcol),a
-        call fill
-        call frame
-        call draw_info
-        call draw_status
-        call draw_list
-        call draw_keys
-        ld a,0FFh
-        ld (clklast),a
-        jp clock
+        jp fill
 
 ; 枠: 0-5 行目 (情報、右に時計)、5-7 行目 (自動起動など)
 frame:  ld a,A_LBL
@@ -435,7 +471,7 @@ frame:  ld a,A_LBL
         call vbar
         ld b,84
         call vbar
-        ld bc,3 * 256 + 0
+        ld bc,(COLS - 20) / 2 * 256 + 0     ; ロゴは真ん中 (20 文字)
         ld a,A_TXT
         call at
         ld hl,s_title
@@ -581,10 +617,8 @@ draw_info:
         ld hl,slotstr
         ld b,60
         call textn
-        ; 時計の枠の 4 行目: 機種
-        ld bc,72 * 256 + 4
-        ld a,A_DIM
-        call at
+        ; 時計の枠の 4 行目: 機種と本体のメモリ ("MSX2+ 64KB")
+        call fs_wline
         ld a,(MSXVER)
         ld hl,s_msx2
         cp 1
@@ -593,8 +627,19 @@ draw_info:
         cp 2
         jr z,.m
         ld hl,s_turbor
-.m:     ld b,11
-        jp textn
+.m:     call app_str
+        ld hl,(memkb)
+        call num16
+        ld hl,numbuf
+        call app_str
+        ld hl,s_kb
+        call app_str
+        ld bc,71 * 256 + 4
+        ld a,A_DIM
+        call at
+        ld hl,wline
+        ld b,12
+        jp textr
 
 ; HL の KB (3 バイト) を (B, C) に右寄せ 10 桁で "123,456KB"
 kbat:   push bc
@@ -886,10 +931,13 @@ icon_of:
 
 ; 25 行目: キーの説明 (FD 風)
 draw_keys:
+        ld hl,keys
+; HL の表 (キー 0 説明 0 ...、0 で終わり)
+keybar: push hl
         ld bc,1 * 256 + 25
         ld a,A_KEY
         call at
-        ld hl,keys
+        pop hl
 .l:     ld a,(hl)
         or a
         ret z
@@ -1520,7 +1568,13 @@ req_poll:
         jr z,.run
         ld hl,s_a_cmd
         jp aq_answer
-.quit:  ld hl,s_a_menu
+.quit:  ld a,(infil)
+        or a
+        ld hl,s_a_menu
+        jp z,aq_answer
+        ld a,1                  ; PCﾌｫﾙﾀﾞ からランチャーの一覧へ
+        ld (fquit),a
+        ld hl,s_a_ok
         jp aq_answer
 .hold:  call skipsp
         call atoi               ; -> DE
@@ -1846,6 +1900,25 @@ f_close:
 
 ; ---------------------------------------------------------------- ドライブ・スロットを調べる
 sysinfo:
+        ; 本体のメモリ (マッパーのセグメント数 x 16KB。マッパーがなければ 64KB とする)
+        call mem_test
+        ld l,a
+        ld h,0
+        or a
+        jr nz,.mk
+        inc h                   ; 0 = 256 セグメント
+.mk:    add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld de,64
+        push hl
+        or a
+        sbc hl,de
+        pop hl
+        jr nc,.mk2
+        ex de,hl
+.mk2:   ld (memkb),hl
         ; 今のドライブと容量
         ld c,_CURDRV
         call AQ_BDOS
@@ -2633,8 +2706,8 @@ scc_test:
         call ENASLT
         xor a
         ld (0BFFEh),a
-        ld (5000h),a            ; ブロック 0 を 4000h に
-        ld a,10h
+        ld (5000h),a            ; ブロック 0 を 4000h に (ほかのバンクには触らない。B000h まで書くと、
+        ld a,10h                ;  実機ではそのあとモードが戻らず AirDeck が SCC を見つけられなくなった)
         ld (0BFFEh),a           ; 書き込める
         ld hl,4000h
         ld a,(hl)
@@ -2670,6 +2743,57 @@ scc_test:
         ei
         ld a,d
         ret
+; 本体 RAM (ページ 3 のスロット) のメモリマッパーのセグメント数 -> A (0 = 256)
+;  ページ 1 をその RAM にし、ポート FDh で各セグメントの先頭 1 バイトに番号を書いて読み返す (中身は msave に
+;  残して元に戻す。鏡像になっても最後に元の値が残るよう、書くのは 255 から、戻すのは 0 から)。
+;  セグメント 0 の先頭はこの処理のある C000h (scc_test) なので、ここ (mem_test) は C000h より後ろに置く。
+mem_test:
+        di
+        ld a,(RAMAD3)
+        ld h,40h
+        call ENASLT
+        di
+        ld hl,msave + 255
+        ld c,255
+.w:     ld a,c
+        out (0FDh),a
+        ld a,(4000h)
+        ld (hl),a
+        dec hl
+        ld a,c
+        ld (4000h),a
+        dec c
+        ld a,c
+        cp 255
+        jr nz,.w
+        ld c,0
+.r:     ld a,c
+        out (0FDh),a
+        ld a,(4000h)
+        cp c
+        jr nz,.re
+        inc c
+        jr nz,.r
+.re:    ld b,c
+        ld hl,msave
+        ld c,0
+.s:     ld a,c
+        out (0FDh),a
+        ld a,(hl)
+        ld (4000h),a
+        inc hl
+        inc c
+        jr nz,.s
+        ld a,2                  ; ページ 1 のセグメントは 2 (BIOS が最初に決める値)
+        out (0FDh),a
+        push bc
+        ld a,(EXPTBL)
+        ld h,40h
+        call ENASLT
+        pop bc
+        ei
+        ld a,b
+        ret
 p3slot: db 0
 p3save: db 0
 p3end:
@@ -2704,6 +2828,9 @@ glyphs: ; 01h- (6 ドット幅: ビット 7-2)
         db 00h,20h,10h,0F8h,10h,20h,00h,00h     ; →
         db 20h,70h,0A8h,20h,20h,20h,20h,00h     ; ↑
         db 20h,20h,20h,20h,0A8h,70h,20h,00h     ; ↓
+        db 0F0h,98h,0F8h,88h,0F8h,88h,0F8h,00h  ; 書類
+        db 0F8h,0D8h,0F8h,0F8h,88h,88h,0F8h,00h ; フロッピー
+        db 0F8h,88h,0A8h,88h,0F8h,70h,70h,00h   ; カートリッジ
 
 pow10:  dd 10000000, 1000000, 100000, 10000, 1000, 100, 10, 1
 
@@ -2732,9 +2859,10 @@ s_apps: db "ｱﾌﾟﾘ:", 0
 s_ko:   db " ｺ", 0
 s_noapp1: db "ｱﾌﾟﾘｶﾞ ﾄｳﾛｸｻﾚﾃｲﾏｾﾝ", 0
 s_noapp2: db "PC ﾉ ERA Launcher ﾃﾞ ｱﾌﾟﾘｦ ﾄｳﾛｸｼﾃｸﾀﾞｻｲ", 0
-s_msx2: db "   MSX2", 0
-s_msx2p: db "   MSX2+", 0
-s_turbor: db " MSX turboR", 0
+s_msx2: db "MSX2 ", 0
+s_msx2p: db "MSX2+ ", 0
+s_kb:   db "KB", 0
+s_turbor: db "turboR ", 0
 s_sep:  db "  ", 0
 s_fdd:  db "FDD", 0
 s_mount: db "ﾏｳﾝﾄ", 0
@@ -2784,10 +2912,43 @@ fcol:   db 0
 farg:   db 0
 fcmd:   db 0C0h
 
+        include "airfiler.inc"
         include "airdeskq.inc"
 
 last:                           ; ここまでをファイルに入れる
         outend
+        org last                ; ファイラーの作業領域 (ファイルには入れない。C000h まで)
+pcflag: dw 0
+memkb:  dw 0
+msave:  ds 256                  ; mem_test が各セグメントの先頭 1 バイトを残す (ページ 2)
+stkfn:  dw 0
+infil:  db 0
+fquit:  db 0
+fseq:   dw 0
+fpg:    db 0
+fnp:    db 0
+fnr:    db 0
+fcur:   db 0
+fcl:    db 0
+fpage:  db 0
+frs:    db 0
+ftl:    db 0
+fwsec:  db 0
+mnum:   db 0
+mcur:   db 0
+lastbits: db 0
+ftotal: dw 0
+fword:  dw 0
+mtab:   dw 0
+fpath:  ds 64
+fmsg:   ds 72
+freqs:  ds 32
+ftype:  ds FROWS
+fnam:   ds FROWS * 2
+fsbuf:  ds FSBMAX + 2
+flst:   ds FLSTMAX + 2
+fs_end:
+        assert fs_end <= 0C000h
         org 0C200h              ; 作業領域 (ページ 3。電源 ON のときのメモリの上限は DE6Fh)
 spsave: dw 0
 cur:    db 0
