@@ -208,7 +208,7 @@ public class MainForm : Form
         pcStateLabel = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "共有していません", Margin = new Padding(2, 0, 0, 16) };
         flow.Controls.Add(pcStateLabel);
         flow.Controls.Add(MakeHeading("MSX 側"));
-        flow.Controls.Add(MakeButton("MSX 側を準備 (ランチャーに入れる)", (s, e) => InstallPcFolder(), 260, 30));
+        flow.Controls.Add(MakeButton("MSX 側を準備 (ランチャーに入れる)", async (s, e) => await InstallPcFolder(), 260, 30));
         flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(640, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 0),
             Text = "「ランチャーを入れる…」をしたときにも一緒に入ります。MSX はランチャーのメニュー画面で止めておいてください。" });
         page.Controls.Add(flow);
@@ -259,7 +259,7 @@ public class MainForm : Form
         Log("PC フォルダの共有を止めました");
     }
 
-    async void InstallPcFolder()
+    async Task InstallPcFolder()
     {
         string bas = ResourceText("AIRPC.BAS");
         if (await RunOp("MSX 側を準備", c => new Shelf(c).InstallPcFolder(bas)))
@@ -365,7 +365,7 @@ public class MainForm : Form
             waitBox.Value = Math.Max(0, Math.Min(30, cat.Wait));
             foreach (var a in cat.Apps)
             {
-                string ini = a.Id == "FDDLINK" && IniFor(a.Id) == null ? "(AirDesk に内蔵)" : IniFor(a.Id) ?? "";
+                string ini = (a.Id == "FDDLINK" || a.Id == AppDef.PcFolderId) && IniFor(a.Id) == null ? "(AirDesk に内蔵)" : IniFor(a.Id) ?? "";
                 if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (最新版を書き込んでください)";
                 var it = new ListViewItem(new[] { a.Id == cat.Auto ? "★" : "", a.Id, a.Title, ini }) { Tag = a.Id };
                 if (missing != null && missing.Contains(a.Id)) it.ForeColor = Color.Firebrick;
@@ -432,16 +432,18 @@ public class MainForm : Form
         }
     }
 
-    void PushSelected()
+    async void PushSelected()
     {
         var ids = SelectedIds();
         if (ids.Count == 0) { SetStatus("書き込むアプリを一覧で選んでください"); return; }
         var inis = new List<string>();
         bool fdd = false;
+        bool pc = false;
         foreach (var id in ids)
         {
             string ini = IniFor(id);
             if (ini == null && id == "FDDLINK") { fdd = true; continue; }
+            if (ini == null && id == AppDef.PcFolderId) { pc = true; continue; }   // ファイラーは AirDesk に内蔵 (.ini はない)
             if (ini == null)
             {
                 using (var d = new OpenFileDialog { Title = id + " のアプリ定義 (.ini) を選ぶ", Filter = "アプリ定義 (*.ini)|*.ini" })
@@ -452,7 +454,8 @@ public class MainForm : Form
             }
             inis.Add(ini);
         }
-        AddApps(inis.ToArray(), fdd);
+        if (pc) await InstallPcFolder();
+        if (inis.Count > 0 || fdd) AddApps(inis.ToArray(), fdd);
     }
 
     async void LaunchSelected()
