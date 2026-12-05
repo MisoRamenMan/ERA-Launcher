@@ -83,7 +83,7 @@ public static class LaunchEmu
         Check(Row(4).Contains("1:ESERAMair") && Row(4).Contains("2:SCC ｶｰﾄﾘｯｼﾞ"), "スロット: " + Row(4).Trim());
         Check(Row(4).Contains("MSX2+ 128KB"), "機種と本体のメモリ: " + Row(4).Substring(71).Trim());
         Check(mapSeg == 2 && mapRam[2 * 0x4000] == 0x77 && page1 == 0, "メモリを調べたあとセグメント・中身・スロットを元に戻す");
-        Check(Row(0).IndexOf("<< ERA Launcher >>") == 33, "ロゴは真ん中: " + Row(0).IndexOf("<< ERA Launcher >>"));
+        Check(Row(0).IndexOf("<< ERA Launcher V1.0 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.0 >>"));
         Check(Row(6).Contains("ﾅｼ") && Row(6).Contains(" 0 ﾋﾞｮｳ") && Row(6).Contains("  4 ｺ"), "自動起動など: " + Row(6).Trim());
         Check(Row(8).Contains("PCﾌｫﾙﾀﾞ") && Row(9).Contains("AirDeck") && Row(9).Contains("SCC ﾌﾟﾚｲﾔｰ") && Row(9).Contains("AIRDECK"), "一覧: " + Row(9).Trim());
         Check((gat[8, 6] & 15) == 13 && (gat[9, 6] & 15) == 4, "カーソルの行は桃色");

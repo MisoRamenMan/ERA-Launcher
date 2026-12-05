@@ -1,7 +1,7 @@
-# ERA Launcher（仮）— ESERAMair のランチャーと自動起動
+# ERA Launcher V1.0 — ESERAMair のランチャーと PC フォルダ
 
 ESERAMair で MSX アプリを開発・利用するときに、`AUTOEXEC.BAS` を書き換えずにアプリを切り替えるための仕組みです。
-将来のファイラー（DSK/ROM・FDD 操作）の第一歩です。
+MSX のランチャーの「PCﾌｫﾙﾀﾞ」から、PC のフォルダにある BAS / BIN の起動、FDD へのコピー、DSK の FDD への書き込みもできます。
 
 - `AUTOEXEC.BAS` はランチャーを開くだけのものにして、二度と書き換えません。
 - アプリは PC からランチャーに登録します。登録し直せば、いつでも最新のビルドになります。
