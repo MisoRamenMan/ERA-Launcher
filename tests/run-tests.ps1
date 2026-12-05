@@ -55,7 +55,9 @@ try {
     Check ((Text $d 'AUTOEXEC.BAS') -match 'RUN "AIRDESK.BAS"') 'install: AUTOEXEC.BAS がランチャー'
     $ab = FileBytes $d 'AIRDESK.BAS'
     Check ($ab[-1] -eq 0x1A -and $ab[-2] -eq 10 -and $ab[-3] -eq 13) 'install: AIRDESK.BAS は CRLF + 1Ah'
-    Check ([Array]::IndexOf($ab, [byte]0xB1) -ge 0) 'install: 半角カナが 1 バイトの MSX コード'
+    $mb = FileBytes $d 'AIRDESK.BIN'
+    Check ($mb -and $mb.Length -eq (Get-Item (Join-Path $root 'build\AIRDESK.BIN')).Length) 'install: メニュー本体 AIRDESK.BIN'
+    Check (@($ab | Where-Object { $_ -ge 0xA6 -and $_ -le 0xDF }).Count -gt 0 -and [Text.Encoding]::GetEncoding(932).GetString($ab).Contains('ﾐﾂｶﾘﾏｾﾝ')) 'install: 半角カナが 1 バイトの MSX コード'
     Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nAIRPC,PCﾌｫﾙﾀﾞ`r`n") 'install: ランチャーにはファイラーだけ (待ち 3 秒)'
 
     # 2 回目の install は BAK を作り直さない
@@ -219,6 +221,14 @@ else {
         & "$root\build\FddEmu.exe" "$root\build\AQTEST.BIN" aq
         Check ($LASTEXITCODE -eq 0) 'airdeskq.inc のエミュレータテスト'
     }
+}
+
+Write-Host '[AIRDESK.BIN (ランチャーのメニュー) を Z80 エミュレータで]'
+& $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\LaunchEmu.exe" /r:System.Drawing.dll "$root\tests\Z80.cs" "$root\tests\LaunchEmu.cs"
+if ($LASTEXITCODE -ne 0) { Check $false 'LaunchEmu.exe のビルド' }
+else {
+    & "$root\build\LaunchEmu.exe" "$root\build\AIRDESK.BIN" "$root\build\airdesk.sym" "$root\build\emu"
+    Check ($LASTEXITCODE -eq 0) 'AIRDESK.BIN のエミュレータテスト (画面は build\emu\*.png)'
 }
 
 if ($fail) { Write-Host "$fail 件失敗" -ForegroundColor Red; exit 1 }

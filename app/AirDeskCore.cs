@@ -251,7 +251,7 @@ public class AppDef
     public bool Hidden;                     // ランチャーの一覧には出さない (PC から起動するだけのもの。FDD リンクなど)
     public List<AppFile> Files = new List<AppFile>();
 
-    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRPC.BAS", "AIRRUN.BAS", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", Catalog.FileName };
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRPC.BAS", "AIRRUN.BAS", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", Catalog.FileName };
 
     public static AppDef FromIni(string path)
     {
@@ -375,7 +375,8 @@ public class Shelf
 
     // AUTOEXEC.BAS をランチャーにする。戻り値は利用者への説明
     //  airpcBas があれば、ファイラー (AIRPC.BAS) も入れてランチャーの先頭に登録する
-    public string Install(string airdeskBas, string autoexecBas, bool force, string airpcBas = null)
+    //  airdeskBin: メニュー本体のマシン語 (AIRDESK.BIN)。AIRDESK.BAS はそれを呼ぶ入口
+    public string Install(string airdeskBas, string autoexecBas, bool force, string airpcBas = null, byte[] airdeskBin = null)
     {
         string msg = "ランチャーを入れました。";
         var cur = c.GetFile("AUTOEXEC.BAS");
@@ -391,6 +392,7 @@ public class Shelf
                 throw new Exception("今の AUTOEXEC.BAS (" + hint + ") を残そうとしましたが、AUTOEXEC.BAK がすでにあります");
             else msg += "今の AUTOEXEC.BAS (" + hint + ") は残さずに置き換えました。";
         }
+        if (airdeskBin != null) c.PutFile("AIRDESK.BIN", airdeskBin);
         c.PutFile("AIRDESK.BAS", MsxText.Basic(airdeskBas, "AIRDESK.BAS"));
         c.PutFile("AUTOEXEC.BAS", MsxText.Basic(autoexecBas, "AUTOEXEC.BAS"));
         var cat = Read();

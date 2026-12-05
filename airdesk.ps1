@@ -156,7 +156,7 @@ function Read-AppIni([string]$Path) {
             if (-not (Test-Path $fp)) { throw "$fp がありません (先にそのアプリをビルドしてください)" }
             $n = [IO.Path]::GetFileName($fp).ToUpper()
             if ($n -notmatch '^[A-Z0-9_\-]{1,8}(\.[A-Z0-9_\-]{1,3})?$') { throw "MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください: $n" }
-            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', 'AIRPC.BAS', 'AIRRUN.BAS', 'AIRFS.REQ', 'AIRFS.STS', 'AIRFS.LST', 'AIRFS.CAC', $catName, "$id.APP") { throw "$n は ERA Launcher が使う名前なので書き込めません" }
+            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.BIN', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', 'AIRPC.BAS', 'AIRRUN.BAS', 'AIRFS.REQ', 'AIRFS.STS', 'AIRFS.LST', 'AIRFS.CAC', $catName, "$id.APP") { throw "$n は ERA Launcher が使う名前なので書き込めません" }
             $files += [pscustomobject]@{ Name = $n; Path = $fp }
         }
     }
@@ -350,6 +350,9 @@ switch ($Command.ToLower()) {
                 throw "今の AUTOEXEC.BAS ($hint) を残そうとしましたが、AUTOEXEC.BAK がすでにあります。上書きしてよければ -Force を付けてください"
             } else { Write-Host "今の AUTOEXEC.BAS ($hint) は残さずに置き換えます。" }
         }
+        $bin = Join-Path $PSScriptRoot 'build\AIRDESK.BIN'
+        if (-not (Test-Path $bin)) { throw 'build\AIRDESK.BIN がありません。先に .\build.ps1 でビルドしてください' }
+        Send-EseramFile 'AIRDESK.BIN' ([IO.File]::ReadAllBytes($bin))
         Send-EseramFile 'AIRDESK.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRDESK.BAS') 'src\AIRDESK.BAS')
         Send-EseramFile 'AUTOEXEC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AUTOEXEC.BAS') 'src\AUTOEXEC.BAS')
         $cat = Read-Catalog

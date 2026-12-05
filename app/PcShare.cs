@@ -542,7 +542,8 @@ public static class EseramContents
     {
         { "AUTOEXEC.BAS", "起動時に動く (ランチャーを呼ぶ)" },
         { "AUTOEXEC.BAK", "元の AUTOEXEC.BAS の控え" },
-        { "AIRDESK.BAS", "ランチャー本体" },
+        { "AIRDESK.BAS", "ランチャーの入口" },
+        { "AIRDESK.BIN", "ランチャー本体 (マシン語)" },
         { Catalog.FileName, "ランチャーのアプリ一覧" },
         { "AIRDESK.MEM", "ランチャーの設定" },
         { "AIRDESK.REQ", "PC とのやりとり" },

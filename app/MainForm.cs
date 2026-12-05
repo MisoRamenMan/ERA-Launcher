@@ -761,12 +761,13 @@ public class MainForm : Form
             force = true;
         }
         string airdesk = ResourceText("AIRDESK.BAS"), autoexec = ResourceText("AUTOEXEC.BAS"), airpc = ResourceText("AIRPC.BAS");
+        byte[] airdeskBin = Resource("AIRDESK.BIN");
         var fdd = AppDef.FddLink(Resource("FDDLINK.BIN"));
         string msg = null;
         if (await RunOp("ランチャーを入れる", c =>
         {
             var sh = new Shelf(c);
-            msg = sh.Install(airdesk, autoexec, force, airpc);
+            msg = sh.Install(airdesk, autoexec, force, airpc, airdeskBin);
             sh.Add(new List<AppDef> { fdd }, Log);
         }))
         {

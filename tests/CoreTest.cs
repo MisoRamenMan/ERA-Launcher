@@ -131,11 +131,13 @@ public static class CoreTest
         c.PutFile("AUTOEXEC.BAS", Encoding.ASCII.GetBytes("10 BLOAD \"AIRDECK.BIN\"\r\n"));
         Check(sh.Read() == null, "最初はランチャーがない");
         Check(sh.BackupConflict() == null, "BAK がなければ衝突しない");
-        string msg = sh.Install(airdesk, autoexec, false);
+        var menuBin = new byte[] { 0xFE, 0x00, 0x90, 0x01, 0x90, 0x00, 0x90, 0xC9, 0x00 };
+        string msg = sh.Install(airdesk, autoexec, false, null, menuBin);
         Check(msg.Contains("AUTOEXEC.BAK") && text("AUTOEXEC.BAK").Contains("AIRDECK"), "元の AUTOEXEC.BAS を BAK に残す: " + msg);
         Check(sh.AutoexecIsOurs() && text("AUTOEXEC.BAS").Contains("RUN \"AIRDESK.BAS\""), "AUTOEXEC.BAS がランチャー");
         var ab = c.GetFile("AIRDESK.BAS");
-        Check(ab[ab.Length - 1] == 0x1A && ab[ab.Length - 2] == 10 && Array.IndexOf(ab, (byte)0xB1) >= 0, "AIRDESK.BAS は MSX の文字コード + CRLF + 1Ah");
+        Check(ab[ab.Length - 1] == 0x1A && ab[ab.Length - 2] == 10 && Array.Exists(ab, x => x >= 0xA6 && x <= 0xDF), "AIRDESK.BAS は MSX の文字コード + CRLF + 1Ah");
+        Check(text("AIRDESK.BAS").Contains("BLOAD \"AIRDESK.BIN\",R") && c.GetFile("AIRDESK.BIN").Length == menuBin.Length, "メニュー本体 AIRDESK.BIN も書き込む");
         Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n3\r\n", "空のランチャー");
         c.PutFile("AUTOEXEC.BAS", Encoding.ASCII.GetBytes("10 BLOAD \"AIRFRAME.BIN\"\r\n"));
         Check(sh.BackupConflict() == "AirFrame", "BAK があるときはほかの AUTOEXEC.BAS を知らせる");
