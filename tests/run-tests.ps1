@@ -107,7 +107,7 @@ try {
     # 本物のアプリ定義 (各アプリがビルド済みのとき)
     $out = AD add (Join-Path $root 'apps\*.ini')
     $cat = Text (Dump) 'AIRDESK.CAT'
-    Check ($cat -match 'AIRFRAME,' -and $cat -match 'AIRDECK,' -and $cat -match 'KEYCHK,' -and $cat -match 'FDDLINK,') "add apps\*.ini: 本物のアプリ $(if ($cat -notmatch 'FDDLINK,') { $out })"
+    Check ($cat -match 'AIRFRAME,' -and $cat -match 'AIRDECK,' -and $cat -match 'KEYCHK,' -and $cat -notmatch 'FDDLINK,' -and $null -ne (Text (Dump) 'FDDLINK.APP')) "add apps\*.ini: 本物のアプリ (FDD リンクは一覧に出さない) $(if ($cat -notmatch 'KEYCHK,') { $out })"
 
     # ---- FDD リンク (MSX 側は tests\fake-msx.ps1 がまねる)
     function New-Disk([int]$total, [int]$seed) {

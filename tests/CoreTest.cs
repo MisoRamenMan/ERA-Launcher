@@ -21,7 +21,7 @@ public static class CoreTest
     static readonly Encoding sjis = Encoding.GetEncoding(932);
 
     // ファイラー (PcShare): MSX の代わりに AIRFS.REQ を書いて 1 回ずつ処理させる
-    static void PcShareTest(EseramClient c, Func<string, string> text)
+    static void PcShareTest(EseramClient c, Func<string, string> text, byte[] airfd)
     {
         Console.WriteLine("--- PC フォルダ (ファイラー)");
         string root = Path.Combine(Path.GetTempPath(), "airdesk-pc-" + Guid.NewGuid().ToString("N"));
@@ -44,7 +44,7 @@ public static class CoreTest
         foreach (var n in new[] { "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC" }) c.DeleteFile(n);
 
         var log = new List<string>();
-        var share = new PcShare(c, root) { GraceMs = 0, Log = s => log.Add(s) };
+        var share = new PcShare(c, root) { GraceMs = 0, AirFdBin = airfd, Log = s => log.Add(s) };
         c.PutFile("AIRFS.REQ", Encoding.ASCII.GetBytes("AIRFS 7 LIST -1\r\n"));
         share.Start();
         Check(!share.Step(), "始める前からあった依頼は実行しない");
@@ -68,26 +68,40 @@ public static class CoreTest
         Check(ask("OPEN 0") == "LIST" && text("AIRFS.LST").StartsWith("AIRFS1\r\n\\GAMES\r\n0,1,6\r\nU..\r\nNBIG1.BIN"), "フォルダを開く: " + text("AIRFS.LST"));
         Check(ask("UP") == "LIST" && text("AIRFS.LST").Contains("\r\nDGAMES\r\n"), "上のフォルダに戻る");
 
-        Check(ask("OPEN 2") == "RUN", "BAS を起動");
+        Check(ask("RUN 2") == "RUN", "BAS を起動");
         string run = text("AIRRUN.BAS");
         Check(run != null && run.StartsWith("10 RUN \"AF") && run.Contains(".BAS\""), "利用者の HELLO.BAS とぶつかるので AF 名で送る: " + run);
         Check(text("HELLO.BAS").Contains("USER FILE"), "利用者のファイルは上書きしない");
         Check(log.Any(l => l.Contains("秒待ちます")), "送る前に MSX を待たせる (WAIT)");
         int sent = log.Count(l => l.Contains("を送ります"));
         Check(ask("OPEN 2") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent, "2 回目はキャッシュから起動し、送らない");
-        Check(ask("OPEN 4") == "ERR ROM ﾊ ﾏﾀﾞ ｷﾄﾞｳ ﾃﾞｷﾏｾﾝ", "ROM はまだ起動できないと伝える");
-        Check(ask("OPEN 3").StartsWith("ERR "), "起動できない種類はエラー");
+        Check(ask("RUN 4") == "ERR ROM ﾊ ﾏﾀﾞ ｷﾄﾞｳ ﾃﾞｷﾏｾﾝ", "ROM はまだ起動できないと伝える");
+        Check(ask("RUN 3").StartsWith("ERR "), "起動できない種類はエラー");
         Check(ask("OPEN 99").StartsWith("ERR "), "一覧にない番号はエラー");
+        Check(ask("FDD 2").StartsWith("ERR "), "DSK でなければ FDD に書かない");
+        c.DeleteFile("AIRFD.BIN");
+        sent = log.Count(l => l.Contains("を送ります"));
+        Check(ask("COPY 2") == "RUN", "BAS を FDD にコピー");
+        string cp = text("AIRRUN.BAS");
+        Check(cp.Contains("BLOAD \"AIRFD.BIN\",R") && cp.Contains("T$=\"HELLO.BAS\"") && cp.Contains("S$=\"AF") && cp.Contains("RUN \"AIRPC.BAS\""),
+            "コピーする BASIC: FDD を探し、元の名前で写して、ファイラーに戻る: " + cp);
+        Check(c.FileSize("AIRFD.BIN") == airfd.Length && log.Count(l => l.Contains("を送ります")) == sent + 1, "キャッシュにあっても AIRFD.BIN がなければ送る (MSX を待たせる)");
+        Check(cp.Split('\n').All(l => l.Length < 250), "BASIC の行は 250 文字まで");
+        Check(ask("COPY 2") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent + 1, "2 回目は何も送らない");
+        Check(ask("COPY 4") == "RUN" && text("AIRRUN.BAS").Contains("T$=\"TOOL.ROM\""), "ROM も FDD にコピーできる");
+        Check(ask("COPY 5") == "RUN" && text("AIRRUN.BAS").Contains("T$=\"?ｲ??ﾉｹﾞｰﾑ.BAS\"") == false && text("AIRRUN.BAS").Contains("T$=\"ｲﾉｹﾞｰﾑ.BAS\""), "FDD での名前は使える文字だけ: " + text("AIRRUN.BAS"));
+        Check(ask("COPY 0").StartsWith("ERR "), "フォルダはコピーしない");
+        Check(PcShare.DosName("very long name.text", "AF1.X") == "VERYLONG.TEX" && PcShare.DosName("漢字.BIN", "AF123456.BIN") == "AF123456.BIN", "8.3 の名前にする");
 
         ask("OPEN 0");   // GAMES
-        Check(ask("OPEN 5") == "RUN" && text("AIRRUN.BAS").StartsWith("10 CLEAR 200,&H8FFF:BLOAD\"SHOOT.BIN\",R\r\n20 ON ERROR GOTO 30") && text("AIRRUN.BAS").Contains("RUN \"AIRPC.BAS\""),
+        Check(ask("RUN 5") == "RUN" && text("AIRRUN.BAS").StartsWith("10 CLEAR 200,&H8FFF:BLOAD\"SHOOT.BIN\",R\r\n20 ON ERROR GOTO 30") && text("AIRRUN.BAS").Contains("RUN \"AIRPC.BAS\""),
             "BIN は元の名前で送り、メモリの上限を下げて BLOAD、終わったらファイラーに戻る: " + text("AIRRUN.BAS"));
         File.SetLastWriteTimeUtc(Path.Combine(root, "GAMES", "SHOOT.BIN"), DateTime.UtcNow.AddMinutes(1));
         sent = log.Count(l => l.Contains("を送ります"));
-        Check(ask("OPEN 5") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent + 1, "PC のファイルが変わったら送り直す");
-        Check(ask("OPEN 4").StartsWith("ERR ") && c.FileSize("LOW.BIN") == 0, "低い番地の BIN は断り、送らない");
-        Check(ask("OPEN 1") == "RUN" && ask("OPEN 2") == "RUN", "大きい BIN を 2 つ送る");
-        Check(ask("OPEN 3") == "RUN" && c.FileSize("BIG3.BIN") > 0, "3 つめも送れる");
+        Check(ask("RUN 5") == "RUN" && log.Count(l => l.Contains("を送ります")) == sent + 1, "PC のファイルが変わったら送り直す");
+        Check(ask("RUN 4").StartsWith("ERR ") && c.FileSize("LOW.BIN") == 0, "低い番地の BIN は断り、送らない");
+        Check(ask("RUN 1") == "RUN" && ask("RUN 2") == "RUN", "大きい BIN を 2 つ送る");
+        Check(ask("RUN 3") == "RUN" && c.FileSize("BIG3.BIN") > 0, "3 つめも送れる");
         Check(c.FileSize("BIG1.BIN") == 0 && c.FileSize("BIG2.BIN") > 0, "空きが足りないと、使っていない順にキャッシュを消す");
         Check(text("HELLO.BAS").Contains("USER FILE") && c.FileSize("AUTOEXEC.BAS") > 0, "キャッシュでないファイルは消さない");
         Check(text("AIRFS.CAC").Contains("BIG3.BIN\t") && !text("AIRFS.CAC").Contains("BIG1.BIN\t"), "キャッシュの一覧を ESERAMair に残す");
@@ -138,7 +152,7 @@ public static class CoreTest
         }
         sh.Install(airdesk, autoexec, false);
         Check(text("FDDLINK.APP") == "10 BLOAD\"X.BIN\",R\r\n" + ret + "\x1A", "直した起動ファイルはそのまま");
-        Check(text("AIRDESK.CAT").EndsWith("FDDLINK,FDD ﾘﾝｸ  DSK <-> FDD\r\n"), "ランチャーに FDD リンク");
+        Check(!text("AIRDESK.CAT").Contains("FDDLINK") && sh.HasLauncher("FDDLINK"), "FDD リンクは入れるが、ランチャーの一覧には出さない");
         Check(log.Any(l => l.Contains("FDDLINK.BIN")), "書き込んだファイルを知らせる");
 
         string tmp = Path.Combine(Path.GetTempPath(), "airdesk-core-" + Guid.NewGuid().ToString("N"));
@@ -162,7 +176,7 @@ public static class CoreTest
         Check(Throws(() => sh.SetAuto("NOPE", 3)) != null, "ランチャーにない ID は断る");
         Check(Throws(() => sh.SetAuto("TEST1", 31)) != null, "待ち時間は 30 秒まで");
         sh.Remove("TEST1");
-        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n5\r\nFDDLINK,FDD ﾘﾝｸ  DSK <-> FDD\r\n" && !sh.HasLauncher("TEST1"), "外すと自動起動も解除し、起動ファイルを消す");
+        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n5\r\n" && !sh.HasLauncher("TEST1"), "外すと自動起動も解除し、起動ファイルを消す");
 
         Console.WriteLine("--- ランチャーへの依頼 (MSX はランチャーのメニュー画面)");
         Check(new LauncherLink(c).Hold(3), "HOLD に答える");
@@ -226,7 +240,7 @@ public static class CoreTest
         Check(text("AIRPC.APP") != null && text("AIRPC.APP").StartsWith("10 RUN\"AIRPC.BAS\""), "AIRPC.APP: " + text("AIRPC.APP"));
         var pcat = sh.Read();
         Check(pcat.Apps[0].Id == "AIRPC" && pcat.Apps.Count(a => a.Id == "AIRPC") == 1, "ランチャーの先頭に 1 つだけ登録");
-        PcShareTest(c, text);
+        PcShareTest(c, text, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(args[3]), "AIRFD.BIN")));
 
         Console.WriteLine(fail == 0 ? "all passed" : fail + " failed");
         return fail == 0 ? 0 : 1;

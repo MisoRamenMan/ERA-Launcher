@@ -1,9 +1,10 @@
 // PC のフォルダを MSX のファイラー (AIRPC.BAS) に見せる。ESERAMair はキャッシュとして使う。
 //
-//  MSX -> PC: AIRFS.REQ "AIRFS <seq> LIST <ページ|-1>" (-1 = 今のページ) / "OPEN <番号>" / "UP"
+//  MSX -> PC: AIRFS.REQ "AIRFS <seq> LIST <ページ|-1>" (-1 = 今のページ) / "OPEN <番号>" (フォルダに入る) / "UP"
+//                       "RUN <番号>" (BAS / BIN を起動) / "COPY <番号>" (ファイルを FDD にコピー) / "FDD <番号>" (DSK を FDD に書く)
 //  PC -> MSX: AIRFS.STS "AIRFS <seq> LIST"        AIRFS.LST に一覧を書いた
 //                       "AIRFS <seq> WAIT <秒>"   これからファイルを書き込むので、その秒数ディスクに触らずに待つ
-//                       "AIRFS <seq> RUN"         AIRRUN.BAS を用意した (RUN"AIRRUN.BAS" で起動)
+//                       "AIRFS <seq> RUN"         AIRRUN.BAS を用意した (RUN"AIRRUN.BAS" で起動。COPY のときはコピーする BASIC)
 //                       "AIRFS <seq> FDD"         DSK を FDD に書く。MSX は AIRRUN.BAS (FDD リンク。終わるとファイラーに戻る) を起動する
 //                       "AIRFS <seq> ERR <説明>"  (半角)
 //  AIRFS.LST: 1 行目 AIRFS1 / 2 行目 今のフォルダ / 3 行目 "ページ,ページ数,項目数" / 4 行目から "<種類><名前>"
@@ -30,7 +31,8 @@ public class PcShare
     public long MaxFile = 600 * 1024;
     public Action<string> Log;
     public Action<FddLink> PrepareFdd;      // DSK を FDD に書くときの FddLink の設定 (進み具合の表示など)
-    double bytesPerSec = 16000;             // ESERAMair への書き込みの速さ (書くたびに測り直す)
+    public byte[] AirFdBin;                 // FDD のドライブ文字を調べる AIRFD.BIN (COPY のときに ESERAMair に置く)
+    double bytesPerSec = 16000;            // ESERAMair への書き込みの速さ (書くたびに測り直す)
 
     string cur = "";                        // Root からの相対パス
     int page;
@@ -112,10 +114,10 @@ public class PcShare
                 WriteList();
                 Reply(seq, "LIST");
                 break;
-            case "OPEN":
+            case "OPEN": case "RUN": case "COPY": case "FDD":
                 var list = Entries();
                 if (!int.TryParse(arg, out n) || n < 0 || n >= list.Count) throw new UserError("一覧にない番号です: " + arg, "ｲﾁﾗﾝｶﾞ ﾌﾙｲﾖｳﾃﾞｽ");
-                Open(seq, list[n]);
+                Open(seq, list[n], cmd);
                 break;
             default:
                 throw new UserError("知らない依頼です: " + cmd, "AirDesk ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
@@ -202,8 +204,9 @@ public class PcShare
     }
 
     // ---------------------------------------------------------------- 開く
-    void Open(int seq, Entry e)
+    void Open(int seq, Entry e, string cmd)
     {
+        if (cmd != "OPEN" && (e.IsDir || e.IsUp)) throw new UserError("フォルダです: " + e.Name, "ﾌｫﾙﾀﾞﾃﾞｽ");
         if (e.IsUp) { GoUp(); WriteList(); Reply(seq, "LIST"); return; }
         if (e.IsDir)
         {
@@ -213,6 +216,8 @@ public class PcShare
             Reply(seq, "LIST");
             return;
         }
+        if (cmd == "COPY") { CopyFile(seq, e); return; }
+        if (cmd == "FDD" && e.Kind != 'K') throw new UserError("DSK ではありません: " + e.Name, "DSK ﾃﾞﾊ ｱﾘﾏｾﾝ");
         switch (e.Kind)
         {
             case 'B': case 'N': RunFile(seq, e); break;
@@ -225,36 +230,103 @@ public class PcShare
     // BAS / BIN を ESERAMair に置き (キャッシュにあればそのまま)、起動用の AIRRUN.BAS を書く
     void RunFile(int seq, Entry e)
     {
-        var fi = new FileInfo(e.Full);
-        if (fi.Length > MaxFile) throw new UserError("大きすぎるファイルです (" + fi.Length / 1024 + "KB)", "ﾌｧｲﾙｶﾞ ｵｵｷｽｷﾞﾏｽ");
+        string name = Place(seq, e, d => { if (e.Kind == 'N') BinBoot(d, "X"); }, false);
         byte[] data = File.ReadAllBytes(e.Full);
-        var cache = Cache.Load(c);
-        string name = CacheName(cache, e.Full);
-        string boot;
-        if (e.Kind == 'N') boot = BinBoot(data, name);
-        else boot = "10 RUN \"" + name + "\"";
-
-        var hit = cache.Find(name);
-        bool fresh = hit != null && hit.Path == e.Full && hit.Size == fi.Length && hit.Mtime == fi.LastWriteTimeUtc.Ticks && c.FileSize(name) == fi.Length;
-        if (!fresh)
-        {
-            MakeRoom(cache, name, data.Length + 2048);
-            int secs = (int)Math.Ceiling(GraceMs / 1000.0 + data.Length / bytesPerSec * 1.5) + 2;
-            Reply(seq, "WAIT " + secs);
-            Say(string.Format("PC フォルダ: {0} を送ります ({1}KB、MSX は {2} 秒待ちます)", e.Name, (data.Length + 1023) / 1024, secs));
-            Thread.Sleep(GraceMs);
-            var sw = Stopwatch.StartNew();
-            c.PutFile(name, data);
-            if (data.Length >= 8192 && sw.ElapsedMilliseconds > 0)
-                bytesPerSec = Math.Max(4000, Math.Min(200000, data.Length * 1000.0 / sw.ElapsedMilliseconds));
-            cache.Set(new CacheEntry { Name = name, Path = e.Full, Size = fi.Length, Mtime = fi.LastWriteTimeUtc.Ticks });
-        }
-        else Say("PC フォルダ: " + e.Name + " は ESERAMair にあるので、そのまま起動します");
-        cache.Touch(name);
-        cache.Save(c);
+        string boot = e.Kind == 'N' ? BinBoot(data, name) : "10 RUN \"" + name + "\"";
         c.PutFile("AIRRUN.BAS", MsxText.Basic(boot, "AIRRUN.BAS"));
         Reply(seq, "RUN");
         Say("PC フォルダ: " + e.Name + " を MSX で起動します (" + name + ")");
+    }
+
+    // ファイルを FDD にコピーする: ESERAMair に置いて、コピーする BASIC (AIRRUN.BAS) を MSX に実行してもらう
+    void CopyFile(int seq, Entry e)
+    {
+        if (e.IsDir || e.IsUp) throw new UserError("フォルダはコピーできません", "ﾌｫﾙﾀﾞﾊ ｺﾋﾟｰ ﾃﾞｷﾏｾﾝ");
+        if (AirFdBin == null) throw new UserError("AIRFD.BIN がありません", "AirDesk ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
+        string name = Place(seq, e, null, true);
+        string dst = DosName(e.Name, name);
+        long size = new FileInfo(e.Full).Length;
+        c.PutFile("AIRRUN.BAS", MsxText.Basic(CopyBasic(name, dst, MsxName(e.Name)), "AIRRUN.BAS"));
+        Reply(seq, "RUN");
+        Say("PC フォルダ: " + e.Name + " を MSX の FDD に " + dst + " としてコピーします (" + (size + 1023) / 1024 + "KB)");
+    }
+
+    // ファイルを ESERAMair に置き (キャッシュにあればそのまま)、ESERAMair での名前を返す
+    //  check: 送る前に中身を確かめる (だめなら例外)。withFd: AIRFD.BIN も置く
+    string Place(int seq, Entry e, Action<byte[]> check, bool withFd)
+    {
+        var fi = new FileInfo(e.Full);
+        if (fi.Length > MaxFile) throw new UserError("大きすぎるファイルです (" + fi.Length / 1024 + "KB)", "ﾌｧｲﾙｶﾞ ｵｵｷｽｷﾞﾏｽ");
+        byte[] data = File.ReadAllBytes(e.Full);
+        if (check != null) check(data);
+        var cache = Cache.Load(c);
+        string name = CacheName(cache, e.Full);
+        var hit = cache.Find(name);
+        bool fresh = hit != null && hit.Path == e.Full && hit.Size == fi.Length && hit.Mtime == fi.LastWriteTimeUtc.Ticks && c.FileSize(name) == fi.Length;
+        bool needFd = withFd && c.FileSize("AIRFD.BIN") != AirFdBin.Length;
+        if (!fresh || needFd)
+        {
+            long bytes = (fresh ? 0 : data.Length) + (needFd ? AirFdBin.Length : 0);
+            if (!fresh) MakeRoom(cache, name, data.Length + 2048);
+            int secs = (int)Math.Ceiling(GraceMs / 1000.0 + bytes / bytesPerSec * 1.5) + 2;
+            Reply(seq, "WAIT " + secs);
+            Say(string.Format("PC フォルダ: {0} を送ります ({1}KB、MSX は {2} 秒待ちます)", fresh ? "AIRFD.BIN" : e.Name, (bytes + 1023) / 1024, secs));
+            Thread.Sleep(GraceMs);
+            if (needFd) c.PutFile("AIRFD.BIN", AirFdBin);
+            if (!fresh)
+            {
+                var sw = Stopwatch.StartNew();
+                c.PutFile(name, data);
+                if (data.Length >= 8192 && sw.ElapsedMilliseconds > 0)
+                    bytesPerSec = Math.Max(4000, Math.Min(200000, data.Length * 1000.0 / sw.ElapsedMilliseconds));
+                cache.Set(new CacheEntry { Name = name, Path = e.Full, Size = fi.Length, Mtime = fi.LastWriteTimeUtc.Ticks });
+            }
+        }
+        else Say("PC フォルダ: " + e.Name + " は ESERAMair にあるので、送らずに使います");
+        cache.Touch(name);
+        cache.Save(c);
+        return name;
+    }
+
+    // FDD でのファイル名 (8.3)。元の名前から MSX で使える文字だけを残す。何も残らなければ ESERAMair での名前
+    public static string DosName(string original, string fallback)
+    {
+        string n = MsxName(original).ToUpperInvariant();
+        Func<string, int, string> clean = (s, max) => new string(s.Where(ch => ch < 0x80 ? Name83.IsMatch(ch.ToString()) : ch >= 0xFF66 && ch <= 0xFF9F).Take(max).ToArray());
+        int dot = n.LastIndexOf('.');
+        string b = clean(dot < 0 ? n : n.Substring(0, dot), 8), x = dot < 0 ? "" : clean(n.Substring(dot + 1), 3);
+        if (b.Length == 0) return fallback;
+        return x.Length > 0 ? b + "." + x : b;
+    }
+
+    // FDD にコピーする BASIC。FDD のドライブは AIRFD.BIN で調べる。ランダムファイルで 128 バイトずつ、端数は 1 バイトずつ写す
+    //  (MSX-DOS 1 の Disk BASIC には COPY がないため)。終わったらメモリを戻してファイラーに戻る
+    static string CopyBasic(string src, string dst, string shown)
+    {
+        shown = shown.Replace("\"", "'");
+        if (shown.Length > 38) shown = shown.Substring(0, 38);
+        var l = new List<string> {
+            "10 CLEAR 300,&HBFFF:MAXFILES=2:SCREEN 0:WIDTH 40:COLOR 15,4,7:KEY OFF:CLS",
+            "20 S$=\"" + src + "\":T$=\"" + dst + "\":PRINT \"FDD ﾆ ｺﾋﾟｰｼﾃｲﾏｽ\":PRINT:PRINT \"" + shown + "\"",
+            "30 ON ERROR GOTO 900:PH=0:BLOAD \"AIRFD.BIN\",R:D=PEEK(&HC003):IF D>7 THEN M$=\"FDD ｶﾞ ﾐﾂｶﾘﾏｾﾝ\":GOTO 950",
+            "40 T$=CHR$(65+D)+\":\"+T$:PRINT \"-> \";T$",
+            "50 PH=1:OPEN T$ FOR INPUT AS #2:CLOSE #2:PH=0:PRINT:PRINT \"ｵﾅｼﾞ ﾅﾏｴﾉ ﾌｧｲﾙｶﾞ FDD ﾆ ｱﾘﾏｽ\":PRINT \"ｳﾜｶﾞｷ ｼﾏｽｶ? (Y/N)\"",
+            "60 K$=INPUT$(1):IF K$=\"Y\" OR K$=\"y\" THEN KILL T$ ELSE M$=\"ﾔﾒﾏｼﾀ\":GOTO 950",
+            "70 PH=0:OPEN S$ AS #1 LEN=128:FIELD #1,128 AS A$:OPEN T$ AS #2 LEN=128:FIELD #2,128 AS B$",
+            "80 L!=LOF(1):N!=INT(L!/128):FOR I!=1 TO N!:GET #1,I!:LSET B$=A$:PUT #2,I!:IF I! MOD 16=0 THEN LOCATE 0,6:PRINT INT(I!*12800/L!);\"%\"",
+            "90 NEXT:CLOSE:R=L!-N!*128:IF R=0 GOTO 120",
+            "100 OPEN S$ AS #1 LEN=1:FIELD #1,1 AS A$:OPEN T$ AS #2 LEN=1:FIELD #2,1 AS B$",
+            "110 FOR I=1 TO R:K!=N!*128+I:GET #1,K!:LSET B$=A$:PUT #2,K!:NEXT:CLOSE",
+            "120 LOCATE 0,6:PRINT \"100 %\":M$=\"ｺﾋﾟｰ ｼﾏｼﾀ\":GOTO 950",
+            "900 E=ERR:IF PH=1 AND E=53 THEN RESUME 70",
+            "910 M$=\"ｺﾋﾟｰ ﾃﾞｷﾏｾﾝ (ｴﾗｰ\"+STR$(E)+\")\":IF E=66 OR E=67 THEN M$=\"FDD ﾉ ｱｷｶﾞ ﾀﾘﾏｾﾝ\"",
+            "920 IF E=68 THEN M$=\"FDD ｶﾞ ｶｷｺﾐ ｷﾝｼﾃﾞｽ\" ELSE IF E=70 THEN M$=\"FDD ﾆ ﾃﾞｨｽｸｶﾞ ﾊｲｯﾃｲﾏｾﾝ\"",
+            "930 RESUME 950",
+            "950 ON ERROR GOTO 0:CLOSE:PRINT:PRINT M$:PRINT:PRINT \"ﾅﾆｶ ｷｰｦ ｵｽﾄ ﾓﾄﾞﾘﾏｽ\":K$=INPUT$(1):MAXFILES=1",
+            "960 ON ERROR GOTO 970:OPEN \"AIRDESK.MEM\" FOR INPUT AS #1:INPUT #1,H!:CLOSE #1:CLEAR 200,H!:RUN \"AIRPC.BAS\"",
+            "970 RUN \"AIRPC.BAS\"",
+        };
+        return string.Join("\n", l);
     }
 
     // BIN: ヘッダ (FE, 始め, 終わり, 実行) を見て、メモリの上限を下げてから BLOAD する。終わったらファイラーに戻る

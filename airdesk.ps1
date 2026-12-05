@@ -152,7 +152,7 @@ function Read-AppIni([string]$Path) {
             $files += [pscustomobject]@{ Name = $n; Path = $fp }
         }
     }
-    [pscustomobject]@{ Id = $id; Title = $d['title']; Boot = $d['boot']; Files = $files; Ini = $full }
+    [pscustomobject]@{ Id = $id; Title = $d['title']; Boot = $d['boot']; Files = $files; Ini = $full; Hidden = ($d['hidden'] -eq '1') }
 }
 # 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
 #  戻るときは、アプリが CLEAR で下げたメモリの上限を、電源 ON のときの値 (AUTOEXEC.BAS が AIRDESK.MEM に書いておく) に戻してからランチャーを読む
@@ -348,7 +348,7 @@ switch ($Command.ToLower()) {
         if ($null -eq $cat) { Write-Catalog ([pscustomobject]@{ Auto = ''; Wait = 3; Apps = @() }) }
         else {
             # 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
-            foreach ($a in $cat.Apps) {
+            foreach ($a in @($cat.Apps) + @([pscustomobject]@{ Id = 'FDDLINK' })) {   # 一覧に出さない FDD リンクも
                 $b = Get-EseramFile "$($a.Id).APP"
                 if ($null -eq $b) { continue }
                 $t = $sjis.GetString($b)
@@ -382,7 +382,9 @@ switch ($Command.ToLower()) {
             foreach ($f in $a.Files) { Send-EseramFile $f.Name ([IO.File]::ReadAllBytes($f.Path)) }
             Send-EseramFile "$($a.Id).APP" (New-Launcher $a)
             $e = $cat.Apps | Where-Object { $_.Id -eq $a.Id }
-            if ($e) { $e.Title = $a.Title } else { [void]$cat.Apps.Add([pscustomobject]@{ Id = $a.Id; Title = $a.Title }) }
+            # hidden=1 (FDD リンクなど PC から起動するだけのもの) はランチャーの一覧に出さない
+            if ($a.Hidden) { if ($e) { $cat.Apps.Remove($e); if ($cat.Auto -eq $a.Id) { $cat.Auto = '' } } }
+            elseif ($e) { $e.Title = $a.Title } else { [void]$cat.Apps.Add([pscustomobject]@{ Id = $a.Id; Title = $a.Title }) }
         }
         Write-Catalog $cat
         Write-Host '登録しました。MSX のランチャーを開き直すと一覧に出ます。' -ForegroundColor Green

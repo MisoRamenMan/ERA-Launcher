@@ -212,6 +212,7 @@ public class AppFile
 public class AppDef
 {
     public string Id, Title, Boot, Ini;
+    public bool Hidden;                     // ランチャーの一覧には出さない (PC から起動するだけのもの。FDD リンクなど)
     public List<AppFile> Files = new List<AppFile>();
 
     static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRPC.BAS", "AIRRUN.BAS", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", Catalog.FileName };
@@ -230,7 +231,7 @@ public class AppDef
         }
         foreach (var k in new[] { "id", "title", "boot" })
             if (!d.ContainsKey(k) || d[k].Length == 0) throw new Exception(path + " に " + k + "= がありません");
-        var a = new AppDef { Id = d["id"].ToUpperInvariant(), Title = d["title"], Boot = d["boot"], Ini = full };
+        var a = new AppDef { Id = d["id"].ToUpperInvariant(), Title = d["title"], Boot = d["boot"], Ini = full, Hidden = d.ContainsKey("hidden") && d["hidden"] == "1" };
         a.Validate(path);
         string dir = System.IO.Path.GetDirectoryName(full);
         if (d.ContainsKey("dir") && d["dir"].Length > 0) dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, d["dir"]));
@@ -281,7 +282,7 @@ public class AppDef
     // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)
     public static AppDef FddLink(byte[] bin)
     {
-        var a = new AppDef { Id = "FDDLINK", Title = "FDD ﾘﾝｸ  DSK <-> FDD", Boot = "CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R", Ini = "(AirDesk に内蔵)" };
+        var a = new AppDef { Id = "FDDLINK", Title = "FDD ﾘﾝｸ  DSK <-> FDD", Boot = "CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R", Ini = "(AirDesk に内蔵)", Hidden = true };
         a.AddFile("FDDLINK.BIN", null, bin);
         return a;
     }
@@ -360,11 +361,11 @@ public class Shelf
         if (cat == null) Write(new Catalog());
         else
             // 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
-            foreach (var a in cat.Apps)
+            foreach (var id in cat.Apps.Select(x => x.Id).Concat(new[] { "FDDLINK" }).Distinct())   // 一覧に出さない FDD リンクも
             {
-                var b = c.GetFile(a.Id + ".APP");
+                var b = c.GetFile(id + ".APP");
                 var fixedApp = b == null ? null : AppDef.FixLauncher(b);
-                if (fixedApp != null) c.PutFile(a.Id + ".APP", fixedApp);
+                if (fixedApp != null) c.PutFile(id + ".APP", fixedApp);
             }
         if (airpcBas != null) InstallPcFolder(airpcBas);
         return msg;
@@ -407,7 +408,8 @@ public class Shelf
             }
             c.PutFile(a.Id + ".APP", a.Launcher());
             var e = cat.Find(a.Id);
-            if (e != null) e.Title = a.Title; else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title });
+            if (a.Hidden) { if (e != null) { cat.Apps.Remove(e); if (cat.Auto == a.Id) cat.Auto = ""; } }
+            else if (e != null) e.Title = a.Title; else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title });
         }
         Write(cat);
     }

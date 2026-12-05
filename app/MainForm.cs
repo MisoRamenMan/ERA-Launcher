@@ -168,7 +168,7 @@ public class MainForm : Form
         var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
         row.Controls.Add(MakeButton("FDD リンクを終わらせる", (s, e) => StopApp(), 156, 30));
         row.Controls.Add(new Label { Width = 8 });
-        row.Controls.Add(MakeButton("FDD リンクをランチャーに入れる", (s, e) => AddApps(null, true), 156 + 40, 30));
+        row.Controls.Add(MakeButton("FDD リンクを ESERAMair に入れる", (s, e) => AddApps(null, true), 156 + 40, 30));
         flow.Controls.Add(row);
         page.Controls.Add(flow);
         return page;
@@ -239,6 +239,7 @@ public class MainForm : Form
                 var share = new PcShare(new EseramClient(host), root)
                 {
                     Log = Log,
+                    AirFdBin = Resource("AIRFD.BIN"),
                     PrepareFdd = l => { l.PollMs = 1000; l.Log = Log; l.Progress = SetProgress; }
                 };
                 share.Run(() => pcStop);
@@ -513,7 +514,7 @@ public class MainForm : Form
             "  AUTOEXEC.BAS … 電源 ON で自動起動の確認をして、アプリかランチャーを開く\n" +
             "  AIRDESK.BAS … ランチャーのメニュー\n" +
             "  AIRDESK.CAT … ランチャーの中身 (もうあればそのまま)\n" +
-            "  FDD リンク … ランチャーに登録します\n" +
+            "  FDD リンク … ESERAMair に入れます (PC から起動するので、ランチャーの一覧には出ません)\n" +
             "  PC ﾉ ﾌｫﾙﾀﾞ … PC のフォルダを MSX から見る (AIRPC.BAS)\n\n" +
             "今の AUTOEXEC.BAS がほかのアプリのものなら、AUTOEXEC.BAK として残します。\n" +
             "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\n入れますか？",
