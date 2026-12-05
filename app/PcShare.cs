@@ -221,7 +221,9 @@ public class PcShare
         switch (e.Kind)
         {
             case 'B': case 'N': RunFile(seq, e); break;
-            case 'K': WriteFdd(seq, e); break;
+            case 'K':
+                if (cmd == "RUN") throw new UserError("DSK からの起動には対応していません (FDD に書き込んでください)", "DSK ﾊ FDD ﾆ ｶｷｺﾝﾃﾞｸﾀﾞｻｲ");
+                WriteFdd(seq, e); break;
             case 'R': throw new UserError("ROM の起動にはまだ対応していません: " + e.Name, "ROM ﾊ ﾏﾀﾞ ｷﾄﾞｳ ﾃﾞｷﾏｾﾝ");
             default: throw new UserError("起動できない種類のファイルです: " + e.Name, "ｺﾉ ﾌｧｲﾙﾊ ｷﾄﾞｳ ﾃﾞｷﾏｾﾝ");
         }
@@ -230,7 +232,7 @@ public class PcShare
     // BAS / BIN を ESERAMair に置き (キャッシュにあればそのまま)、起動用の AIRRUN.BAS を書く
     void RunFile(int seq, Entry e)
     {
-        string name = Place(seq, e, d => { if (e.Kind == 'N') BinBoot(d, "X"); }, false);
+        string name = Place(seq, e, d => { if (e.Kind == 'N') BinBoot(d, "X"); }, null, null);
         byte[] data = File.ReadAllBytes(e.Full);
         string boot = e.Kind == 'N' ? BinBoot(data, name) : "10 RUN \"" + name + "\"";
         c.PutFile("AIRRUN.BAS", MsxText.Basic(boot, "AIRRUN.BAS"));
@@ -243,7 +245,7 @@ public class PcShare
     {
         if (e.IsDir || e.IsUp) throw new UserError("フォルダはコピーできません", "ﾌｫﾙﾀﾞﾊ ｺﾋﾟｰ ﾃﾞｷﾏｾﾝ");
         if (AirFdBin == null) throw new UserError("AIRFD.BIN がありません", "AirDesk ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
-        string name = Place(seq, e, null, true);
+        string name = Place(seq, e, null, "AIRFD.BIN", AirFdBin);
         string dst = DosName(e.Name, name);
         long size = new FileInfo(e.Full).Length;
         c.PutFile("AIRRUN.BAS", MsxText.Basic(CopyBasic(name, dst, MsxName(e.Name)), "AIRRUN.BAS"));
@@ -252,8 +254,8 @@ public class PcShare
     }
 
     // ファイルを ESERAMair に置き (キャッシュにあればそのまま)、ESERAMair での名前を返す
-    //  check: 送る前に中身を確かめる (だめなら例外)。withFd: AIRFD.BIN も置く
-    string Place(int seq, Entry e, Action<byte[]> check, bool withFd)
+    //  check: 送る前に中身を確かめる (だめなら例外)。helper: 一緒に置く道具 (AIRFD.BIN など。なければ置く)
+    string Place(int seq, Entry e, Action<byte[]> check, string helper, byte[] helperData)
     {
         var fi = new FileInfo(e.Full);
         if (fi.Length > MaxFile) throw new UserError("大きすぎるファイルです (" + fi.Length / 1024 + "KB)", "ﾌｧｲﾙｶﾞ ｵｵｷｽｷﾞﾏｽ");
@@ -263,16 +265,16 @@ public class PcShare
         string name = CacheName(cache, e.Full);
         var hit = cache.Find(name);
         bool fresh = hit != null && hit.Path == e.Full && hit.Size == fi.Length && hit.Mtime == fi.LastWriteTimeUtc.Ticks && c.FileSize(name) == fi.Length;
-        bool needFd = withFd && c.FileSize("AIRFD.BIN") != AirFdBin.Length;
+        bool needFd = helper != null && c.FileSize(helper) != helperData.Length;
         if (!fresh || needFd)
         {
-            long bytes = (fresh ? 0 : data.Length) + (needFd ? AirFdBin.Length : 0);
+            long bytes = (fresh ? 0 : data.Length) + (needFd ? helperData.Length : 0);
             if (!fresh) MakeRoom(cache, name, data.Length + 2048);
             int secs = (int)Math.Ceiling(GraceMs / 1000.0 + bytes / bytesPerSec * 1.5) + 2;
             Reply(seq, "WAIT " + secs);
-            Say(string.Format("PC フォルダ: {0} を送ります ({1}KB、MSX は {2} 秒待ちます)", fresh ? "AIRFD.BIN" : e.Name, (bytes + 1023) / 1024, secs));
+            Say(string.Format("PC フォルダ: {0} を送ります ({1}KB、MSX は {2} 秒待ちます)", fresh ? helper : e.Name, (bytes + 1023) / 1024, secs));
             Thread.Sleep(GraceMs);
-            if (needFd) c.PutFile("AIRFD.BIN", AirFdBin);
+            if (needFd) c.PutFile(helper, helperData);
             if (!fresh)
             {
                 var sw = Stopwatch.StartNew();
@@ -407,7 +409,7 @@ public class PcShare
     }
 
     static readonly Regex Name83 = new Regex(@"^[A-Z0-9_\-!#$%&'()@^`{}~]{1,8}(\.[A-Z0-9_\-!#$%&'()@^`{}~]{1,3})?$");
-    static readonly string[] ReservedPrefix = { "AUTOEXEC.", "AIRDESK.", "AIRFS.", "AIRPC.", "AIRRUN.", "COMMAND.", "MSXDOS.", "NEXTOR." };
+    static readonly string[] ReservedPrefix = { "AUTOEXEC.", "AIRDESK.", "AIRFS.", "AIRPC.", "AIRRUN.", "AIRFD.", "COMMAND.", "MSXDOS.", "NEXTOR." };
 
     // ESERAMair での名前: 元の名前が MSX の 8.3 で使えて、ほかのファイルとぶつからなければそのまま
     //  (BASIC のゲームがほかのファイルを元の名前で読むことがあるため)。だめなら AFxxxxxx.拡張子

@@ -39,6 +39,8 @@ public static class CoreTest
         File.WriteAllBytes(Path.Combine(root, "GAMES", "SHOOT.BIN"), bin(0x9000, 0x9FFF, 4096));
         File.WriteAllBytes(Path.Combine(root, "GAMES", "LOW.BIN"), bin(0x8000, 0x8FFF, 4096));
         for (int i = 1; i <= 3; i++) File.WriteAllBytes(Path.Combine(root, "GAMES", "BIG" + i + ".BIN"), bin(0x9000, 0xBFFF, 300 * 1024));
+        var dsk = new byte[360 * 1024]; dsk[11] = 0; dsk[12] = 2; File.WriteAllBytes(Path.Combine(root, "GAMES", "ZZBOOT.DSK"), dsk);
+        File.WriteAllBytes(Path.Combine(root, "GAMES", "ZZBAD.DSK"), new byte[1000]);
         c.PutFile("AIRDESK.MEM", Encoding.ASCII.GetBytes(" 56000\r\n\x1A"));   // DAC0h
         c.PutFile("HELLO.BAS", Encoding.ASCII.GetBytes("10 REM USER FILE\r\n"));  // 利用者のファイルとぶつかる
         foreach (var n in new[] { "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC" }) c.DeleteFile(n);
@@ -65,7 +67,7 @@ public static class CoreTest
         Check(lst.Contains("\r\nB?ｲ??ﾉｹﾞｰﾑ.bas\r\n"), "全角の名前は半角カナと ? に: " + lst);
         Check(PcShare.MsxName("げーむ１.BAS") == "ｹﾞｰﾑ" + "1.BAS", "ひらがな・全角数字を半角に: " + PcShare.MsxName("げーむ１.BAS"));
 
-        Check(ask("OPEN 0") == "LIST" && text("AIRFS.LST").StartsWith("AIRFS1\r\n\\GAMES\r\n0,1,6\r\nU..\r\nNBIG1.BIN"), "フォルダを開く: " + text("AIRFS.LST"));
+        Check(ask("OPEN 0") == "LIST" && text("AIRFS.LST").StartsWith("AIRFS1\r\n\\GAMES\r\n0,1,8\r\nU..\r\nNBIG1.BIN"), "フォルダを開く: " + text("AIRFS.LST"));
         Check(ask("UP") == "LIST" && text("AIRFS.LST").Contains("\r\nDGAMES\r\n"), "上のフォルダに戻る");
 
         Check(ask("RUN 2") == "RUN", "BAS を起動");
@@ -107,6 +109,9 @@ public static class CoreTest
         Check(text("AIRFS.CAC").Contains("BIG3.BIN\t") && !text("AIRFS.CAC").Contains("BIG1.BIN\t"), "キャッシュの一覧を ESERAMair に残す");
 
         foreach (var e in PcShare.Cache.Load(c).Items) c.DeleteFile(e.Name);
+        Console.WriteLine("--- DSK");
+        Check(ask("RUN 7").StartsWith("ERR ") && c.FileSize("ZZBOOT.DSK") == 0, "DSK からの起動は断り、送らない (ESERAMair では DSK がひと続きに置かれないため)");
+        Check(ask("FDD 6").StartsWith("ERR "), "FDD に書くときは DSK の大きさを確かめる");
         foreach (var n in new[] { "BIG1.BIN", "BIG2.BIN", "BIG3.BIN", "SHOOT.BIN", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", "AIRRUN.BAS", "HELLO.BAS", "AIRDESK.MEM" }) c.DeleteFile(n);
         try { Directory.Delete(root, true); } catch { }
     }
@@ -240,7 +245,8 @@ public static class CoreTest
         Check(text("AIRPC.APP") != null && text("AIRPC.APP").StartsWith("10 RUN\"AIRPC.BAS\""), "AIRPC.APP: " + text("AIRPC.APP"));
         var pcat = sh.Read();
         Check(pcat.Apps[0].Id == "AIRPC" && pcat.Apps.Count(a => a.Id == "AIRPC") == 1, "ランチャーの先頭に 1 つだけ登録");
-        PcShareTest(c, text, File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(args[3]), "AIRFD.BIN")));
+        string bdir = Path.GetDirectoryName(args[3]);
+        PcShareTest(c, text, File.ReadAllBytes(Path.Combine(bdir, "AIRFD.BIN")));
 
         Console.WriteLine(fail == 0 ? "all passed" : fail + " failed");
         return fail == 0 ? 0 : 1;

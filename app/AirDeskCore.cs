@@ -46,9 +46,17 @@ public class EseramClient
     //  (PC フォルダの共有が裏で動いている間も、ほかの操作ができるように)
     static readonly object Gate = new object();
 
+    //  大きなファイルを書いた直後などは 503 (忙しい) が返るので、少し待ってやり直す (30 秒まで)
+    public int BusyRetryMs = 1000;
     public EseramResponse Request(string method, string path, byte[] body)
     {
-        lock (Gate) return RequestCore(method, path, body);
+        for (int i = 0; ; i++)
+        {
+            EseramResponse r;
+            lock (Gate) r = RequestCore(method, path, body);
+            if (r.Status != 503 || i >= 30) return r;
+            Thread.Sleep(BusyRetryMs);
+        }
     }
 
     EseramResponse RequestCore(string method, string path, byte[] body)

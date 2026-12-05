@@ -35,7 +35,15 @@ $catName = 'AIRDESK.CAT'
 $catMagic = 'AIRDESK1'
 
 # ---- ESERAMair REST API ----
+# 大きなファイルを書いた直後などは 503 (忙しい) が返るので、少し待ってやり直す
 function Invoke-Eseram([string]$Method, [string]$UrlPath, [byte[]]$Body) {
+    for ($i = 0; ; $i++) {
+        $r = Invoke-EseramOnce $Method $UrlPath $Body
+        if ($r.Status -ne 503 -or $i -ge 30) { return $r }
+        Start-Sleep -Milliseconds 1000
+    }
+}
+function Invoke-EseramOnce([string]$Method, [string]$UrlPath, [byte[]]$Body) {
     $req = [Net.HttpWebRequest]::Create($base + $UrlPath)
     $req.Method = $Method
     $req.Timeout = 20000
