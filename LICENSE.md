@@ -1,4 +1,4 @@
-Required Notice: Copyright (c) 2026 MisoRamenMan (https://github.com/MisoRamenMan)
+Required Notice: Copyright (c) 2026 MisoRamenMan (https://github.com/MisoRamenMan/ERA-Launcher)
 
 # PolyForm Noncommercial License 1.0.0
 
