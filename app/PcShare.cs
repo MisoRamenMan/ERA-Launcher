@@ -4,7 +4,7 @@
 //  PC -> MSX: AIRFS.STS "AIRFS <seq> LIST"        AIRFS.LST に一覧を書いた
 //                       "AIRFS <seq> WAIT <秒>"   これからファイルを書き込むので、その秒数ディスクに触らずに待つ
 //                       "AIRFS <seq> RUN"         AIRRUN.BAS を用意した (RUN"AIRRUN.BAS" で起動)
-//                       "AIRFS <seq> FDD"         DSK を FDD に書く。MSX は FDDLINK.APP を起動する
+//                       "AIRFS <seq> FDD"         DSK を FDD に書く。MSX は AIRRUN.BAS (FDD リンク。終わるとファイラーに戻る) を起動する
 //                       "AIRFS <seq> ERR <説明>"  (半角)
 //  AIRFS.LST: 1 行目 AIRFS1 / 2 行目 今のフォルダ / 3 行目 "ページ,ページ数,項目数" / 4 行目から "<種類><名前>"
 //             種類: U = 上のフォルダへ (..)  D = フォルダ  B = BAS  N = BIN  K = DSK  R = ROM  - = そのほか
@@ -284,13 +284,15 @@ public class PcShare
         var fi = new FileInfo(e.Full);
         if (fi.Length % 512 != 0 || fi.Length == 0 || fi.Length > 1440 * 512) throw new UserError("DSK の大きさがおかしいです (" + fi.Length + " バイト)", "DSK ﾉ ｵｵｷｻｶﾞ ｵｶｼｲﾃﾞｽ");
         byte[] dsk = File.ReadAllBytes(e.Full);
-        if (c.FileSize("FDDLINK.APP") == 0) throw new UserError("ランチャーに FDD リンクがありません", "FDD ﾘﾝｸｶﾞ ｱﾘﾏｾﾝ");
+        if (c.FileSize("FDDLINK.BIN") == 0) throw new UserError("ランチャーに FDD リンクがありません", "FDD ﾘﾝｸｶﾞ ｱﾘﾏｾﾝ");
         c.DeleteFile("DCPY.STS");
+        c.PutFile("AIRRUN.BAS", MsxText.Basic("10 CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R\n" + ReturnLine, "AIRRUN.BAS"));
         Reply(seq, "FDD");
         Say("PC フォルダ: " + e.Name + " を FDD に書き込みます (MSX の画面で RET を押してください)");
         var link = new FddLink(c) { AutoStart = false, AwaitStart = true };
         if (PrepareFdd != null) PrepareFdd(link);
         link.Write(dsk);
+        link.Quit();          // 書けたら FDD リンクを終わらせて、ファイラーに戻す (失敗したときは MSX にエラーを出したままにする)
         Say("PC フォルダ: " + e.Name + " を FDD に書き込みました");
     }
 
