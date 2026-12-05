@@ -1,5 +1,5 @@
 ﻿<#
-  AirDesk (仮) — ESERAMair のランチャーと自動起動を PC から操作する
+  ERA Launcher (仮) — ESERAMair のランチャーと自動起動を PC から操作する
 
   使い方:
     .\airdesk.ps1 install                 AUTOEXEC.BAS をランチャーにする (一度だけ)
@@ -156,7 +156,7 @@ function Read-AppIni([string]$Path) {
             if (-not (Test-Path $fp)) { throw "$fp がありません (先にそのアプリをビルドしてください)" }
             $n = [IO.Path]::GetFileName($fp).ToUpper()
             if ($n -notmatch '^[A-Z0-9_\-]{1,8}(\.[A-Z0-9_\-]{1,3})?$') { throw "MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください: $n" }
-            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', 'AIRPC.BAS', 'AIRRUN.BAS', 'AIRFS.REQ', 'AIRFS.STS', 'AIRFS.LST', 'AIRFS.CAC', $catName, "$id.APP") { throw "$n は AirDesk が使う名前なので書き込めません" }
+            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', 'AIRPC.BAS', 'AIRRUN.BAS', 'AIRFS.REQ', 'AIRFS.STS', 'AIRFS.LST', 'AIRFS.CAC', $catName, "$id.APP") { throw "$n は ERA Launcher が使う名前なので書き込めません" }
             $files += [pscustomobject]@{ Name = $n; Path = $fp }
         }
     }
@@ -364,7 +364,7 @@ switch ($Command.ToLower()) {
                 if ($n -ne $t) { Send-EseramFile "$($a.Id).APP" $sjis.GetBytes($n) -Quiet }
             }
         }
-        # ファイラー (PC のフォルダを見る。PC 側は AirDesk.exe の「PC フォルダ」タブ)
+        # ファイラー (PC のフォルダを見る。PC 側は ERALauncher.exe の「PC フォルダ」タブ)
         Send-EseramFile 'AIRPC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRPC.BAS') 'src\AIRPC.BAS')
         Send-EseramFile 'AIRPC.APP' (New-Launcher ([pscustomobject]@{ Boot = 'RUN"AIRPC.BAS"'; Ini = 'AIRPC' }))
         $cat = Read-Catalog

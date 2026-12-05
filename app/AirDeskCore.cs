@@ -1,4 +1,4 @@
-// AirDesk の中身 (画面なし): ESERAMair の REST API、ランチャー、FDD リンク
+// ERA Launcher の中身 (画面なし): ESERAMair の REST API、ランチャー、FDD リンク
 //  airdesk.ps1 と同じ動き。画面 (MainForm.cs) とテスト (tests\CoreTest.cs) から使う。
 //  C# 5 (.NET Framework 4.x 付属の csc) で書く。
 using System;
@@ -294,7 +294,7 @@ public class AppDef
     {
         string n = name.ToUpperInvariant();
         if (!Regex.IsMatch(n, @"^[A-Z0-9_\-]{1,8}(\.[A-Z0-9_\-]{1,3})?$")) throw new Exception("MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください: " + n);
-        if (Reserved.Contains(n) || n == Id + ".APP") throw new Exception(n + " は AirDesk が使う名前なので書き込めません");
+        if (Reserved.Contains(n) || n == Id + ".APP") throw new Exception(n + " は ERA Launcher が使う名前なので書き込めません");
         Files.Add(new AppFile { Name = n, Path = path, Data = data });
     }
 
@@ -318,7 +318,7 @@ public class AppDef
     // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)
     public static AppDef FddLink(byte[] bin)
     {
-        var a = new AppDef { Id = "FDDLINK", Title = "FDD ﾘﾝｸ  DSK <-> FDD", Boot = "CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R", Ini = "(AirDesk に内蔵)", Hidden = true };
+        var a = new AppDef { Id = "FDDLINK", Title = "FDD ﾘﾝｸ  DSK <-> FDD", Boot = "CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R", Ini = "(ERA Launcher に内蔵)", Hidden = true };
         a.AddFile("FDDLINK.BIN", null, bin);
         return a;
     }
@@ -327,7 +327,7 @@ public class AppDef
     public const string PcFolderId = "AIRPC";
     public static AppDef PcFolder()
     {
-        return new AppDef { Id = PcFolderId, Title = "PC ﾉ ﾌｫﾙﾀﾞ", Boot = "RUN\"AIRPC.BAS\"", Ini = "(AirDesk に内蔵)" };
+        return new AppDef { Id = PcFolderId, Title = "PC ﾉ ﾌｫﾙﾀﾞ", Boot = "RUN\"AIRPC.BAS\"", Ini = "(ERA Launcher に内蔵)" };
     }
 }
 

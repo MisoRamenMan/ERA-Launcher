@@ -1,4 +1,4 @@
-﻿# AirDesk のテスト: BASIC の簡易チェックと、モックの ESERAMair を相手にした airdesk.ps1 の動作確認
+﻿# ERA Launcher のテスト: BASIC の簡易チェックと、モックの ESERAMair を相手にした airdesk.ps1 の動作確認
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $fail = 0

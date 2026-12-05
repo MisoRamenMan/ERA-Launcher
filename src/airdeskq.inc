@@ -1,7 +1,7 @@
 ; ===========================================================================
-;  airdeskq.inc  -  AirDesk の「PC からアプリを終わらせる」に答える部品
+;  airdeskq.inc  -  ERA Launcher の「PC からアプリを終わらせる」に答える部品
 ;
-;  PC (AirDesk.exe) は AIRDESK.REQ に 1 行の依頼を書き、AIRDESK.STS の返事を待つ。
+;  PC (ERALauncher.exe) は AIRDESK.REQ に 1 行の依頼を書き、AIRDESK.STS の返事を待つ。
 ;    "AIRDESK <番号> QUIT"      -> "AIRDESK <番号> OK"   と答え、アプリは終わる
 ;    "AIRDESK <番号> HOLD <秒>" -> "AIRDESK <番号> HOLD" と答え、その間 AIRDESK.REQ を読まない
 ;                                  (PC が大きなファイルを書き込む間。読み込みと重なると ESERAMair が止まることがあるため)

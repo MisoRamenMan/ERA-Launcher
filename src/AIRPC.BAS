@@ -1,5 +1,5 @@
-10 ' AirDesk: PC folder (UTF-8 source. AirDesk converts it to MSX code)
-12 ' asks AirDesk on the PC: AIRFS.REQ "AIRFS <seq> LIST <page>|OPEN <n>|RUN <n>|COPY <n>|FDD <n>|UP" -> AIRFS.STS "AIRFS <seq> LIST|WAIT <sec>|RUN|FDD|ERR <text>"
+10 ' ERA Launcher: PC folder (UTF-8 source. ERA Launcher converts it to MSX code)
+12 ' asks ERA Launcher on the PC: AIRFS.REQ "AIRFS <seq> LIST <page>|OPEN <n>|RUN <n>|COPY <n>|FDD <n>|UP" -> AIRFS.STS "AIRFS <seq> LIST|WAIT <sec>|RUN|FDD|ERR <text>"
 14 ' while waiting for a key it also answers the launcher requests (AIRDESK.REQ RUN/QUIT/HOLD) like AIRDESK.BAS
 16 CLEAR 1500
 20 SCREEN 0:WIDTH 40:COLOR 15,4,4:KEY OFF:DEFINT A-Z:CLS
@@ -30,7 +30,7 @@
 340 IF S<>0 THEN FOR D=1 TO 200:NEXT
 350 GOTO 210
 500 ' --- draw everything ---
-510 CLS:LOCATE 1,0:PRINT "AirDesk";:LOCATE 30,0:PRINT "PC ﾉ ﾌｫﾙﾀﾞ";
+510 CLS:LOCATE 1,0:PRINT "ERA Launcher";:LOCATE 30,0:PRINT "PC ﾉ ﾌｫﾙﾀﾞ";
 520 LOCATE 1,1:PRINT LEFT$(PT$,38);
 530 LOCATE 0,2:PRINT STRING$(39,"-");:LOCATE 0,21:PRINT STRING$(39,"-");
 535 IF NR=0 GOTO 560
@@ -57,7 +57,7 @@
 750 ' --- back to the launcher ---
 760 COLOR 15,4,7:CLS:RUN "AIRDESK.BAS"
 800 ' --- status line (RS$ / A$) ---
-810 M$="":IF RS$="NONE" THEN M$="PC ﾉ AirDesk ｶﾞ ｺﾀｴﾏｾﾝ"
+810 M$="":IF RS$="NONE" THEN M$="PC ﾉ ERA Launcher ｶﾞ ｺﾀｴﾏｾﾝ"
 820 IF RS$="ERR" THEN M$=A$
 830 IF RS$="NONE" AND NR=0 THEN M$=M$+" (RET:ﾓｳｲﾁﾄﾞ)"
 840 LOCATE 1,23:PRINT LEFT$(M$,38);SPACE$(38-LEN(LEFT$(M$,38)));:RETURN

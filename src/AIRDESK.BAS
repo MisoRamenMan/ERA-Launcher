@@ -1,4 +1,4 @@
-10 ' AirDesk menu  (UTF-8 source. airdesk.ps1 converts it to MSX code)
+10 ' ERA Launcher menu  (UTF-8 source. airdesk.ps1 converts it to MSX code)
 15 ' string space for the list and PC requests (the memory top is restored by <ID>.APP line 20 when coming back from an app)
 16 CLEAR 1000
 20 SCREEN 0:WIDTH 40:COLOR 15,4,4:KEY OFF:DEFINT A-Z:CLS
@@ -35,9 +35,9 @@
 330 IF S<>0 THEN FOR D=1 TO 250:NEXT
 340 GOTO 210
 500 ' --- draw everything ---
-510 CLS:LOCATE 1,0:PRINT "AirDesk";:LOCATE 32,0:PRINT "ﾗﾝﾁｬｰ";
+510 CLS:LOCATE 1,0:PRINT "ERA Launcher";:LOCATE 32,0:PRINT "ﾗﾝﾁｬｰ";
 520 LOCATE 0,1:PRINT STRING$(39,"-");:LOCATE 0,20:PRINT STRING$(39,"-");
-530 IF N=0 THEN LOCATE 2,4:PRINT "ｱﾌﾟﾘｶﾞ ﾄｳﾛｸｻﾚﾃｲﾏｾﾝ";:LOCATE 2,6:PRINT "PC ﾉ AirDesk ﾃﾞ ｱﾌﾟﾘｦ";:LOCATE 2,7:PRINT "ﾄｳﾛｸｼﾃｸﾀﾞｻｲ";:LOCATE 1,21:PRINT "ESC:BASIC";:RETURN
+530 IF N=0 THEN LOCATE 2,4:PRINT "ｱﾌﾟﾘｶﾞ ﾄｳﾛｸｻﾚﾃｲﾏｾﾝ";:LOCATE 2,6:PRINT "PC ﾉ ERA Launcher ﾃﾞ ｱﾌﾟﾘｦ";:LOCATE 2,7:PRINT "ﾄｳﾛｸｼﾃｸﾀﾞｻｲ";:LOCATE 1,21:PRINT "ESC:BASIC";:RETURN
 540 FOR R=0 TO VR-1:J=TP+R:IF J<N THEN LOCATE 2,2+R:PRINT LEFT$(T$(J),31);:IF I$(J)=A$ THEN LOCATE 34,2+R:PRINT "ｼﾞﾄﾞｳ";
 550 NEXT
 560 IF TP>0 THEN LOCATE 39,2:PRINT "^";
@@ -68,7 +68,7 @@
 900 ' --- AIRDESK.CAT missing ---
 905 IF ERR=53 AND ERL=50 THEN RESUME 910
 907 ON ERROR GOTO 0
-910 COLOR 15,4,7:CLS:KEY ON:PRINT "AIRDESK.CAT ｶﾞ ﾐﾂｶﾘﾏｾﾝ":PRINT "PC ﾉ AirDesk ﾃﾞ ﾗﾝﾁｬｰｦ ｲﾚﾃｸﾀﾞｻｲ":END
+910 COLOR 15,4,7:CLS:KEY ON:PRINT "AIRDESK.CAT ｶﾞ ﾐﾂｶﾘﾏｾﾝ":PRINT "PC ﾉ ERA Launcher ﾃﾞ ﾗﾝﾁｬｰｦ ｲﾚﾃｸﾀﾞｻｲ":END
 950 ' --- launch failed ---
 955 E=ERR:RESUME 960
 960 PRINT:PRINT F$;" ｦ ﾖﾐｺﾒﾏｾﾝ (ｴﾗｰ";E;")":PRINT "ﾅﾆｶ ｷｰｦ ｵｽﾄ ﾗﾝﾁｬｰﾆ ﾓﾄﾞﾘﾏｽ":K$=INPUT$(1):RUN "AIRDESK.BAS"

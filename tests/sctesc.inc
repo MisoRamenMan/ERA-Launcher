@@ -56,4 +56,4 @@ myslot: call RSLREG
         or c
         ret
 
-m_esc:  db 13, 10, "ESC: ROM ｦ ｹｼﾃ AirDesk ﾆ ﾓﾄﾞﾙ", 0
+m_esc:  db 13, 10, "ESC: ROM ｦ ｹｼﾃ ERA Launcher ﾆ ﾓﾄﾞﾙ", 0

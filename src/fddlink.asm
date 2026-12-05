@@ -1,5 +1,5 @@
 ; ===========================================================================
-;  FDDLINK.BIN  -  AirDesk FDD リンク (DSK イメージ <-> 実 FDD)
+;  FDDLINK.BIN  -  ERA Launcher FDD リンク (DSK イメージ <-> 実 FDD)
 ;
 ;  PC (airdesk.ps1 fdd-write / fdd-read) からの依頼で、ESERAMair 経由で
 ;  DSK イメージを実 FDD に書き込む / 実 FDD を DSK イメージに吸い出す。
@@ -1017,7 +1017,7 @@ s_e_create: db "CREATE", 0
 s_e_full:   db "FULL", 0
 
 ; 半角カナは build.ps1 が MSX の文字コード (Shift_JIS の 1 バイト文字と同じ) に変換する
-s_title:    db 12, "AirDesk FDD ﾘﾝｸ  (DSK <-> FDD)", 13, 10, 13, 10, 0
+s_title:    db 12, "ERA Launcher FDD ﾘﾝｸ  (DSK <-> FDD)", 13, 10, 13, 10, 0
 s_nofdd:    db "FDD ｶﾞ ﾐﾂｶﾘﾏｾﾝ (Nextor ｶﾞ ﾋﾂﾖｳﾃﾞｽ)", 13, 10
             db "ﾅﾆｶ ｷｰｦ ｵｽﾄ ﾓﾄﾞﾘﾏｽ", 13, 10, 0
 s_fdd:      db "FDD: ", 0

@@ -1,5 +1,5 @@
 ; ===========================================================================
-;  DRIVES.BIN  -  AirDesk ドライブ確認ツール (開発用)
+;  DRIVES.BIN  -  ERA Launcher ドライブ確認ツール (開発用)
 ;
 ;  どのドライブ文字が内蔵 FDD で、どれが ESERAMair などかを調べて表示する。
 ;  ファイラーで「FDD は FDD として表示する」ための下調べ。
@@ -293,7 +293,7 @@ start:
         ld hl,s_key
         call puts
         call KILBUF
-.wait:  halt                    ; キーか、PC (AirDesk) からの QUIT を待つ
+.wait:  halt                    ; キーか、PC (ERA Launcher) からの QUIT を待つ
         call CHSNS
         jr nz,.key
         call aq_tick
@@ -437,7 +437,7 @@ putslot:
         jp putc
 
 ; ---------------------------------------------------------------------------
-s_title:    db "AirDesk DRIVES (drive check)", 13, 10, 0
+s_title:    db "ERA Launcher DRIVES (drive check)", 13, 10, 0
 s_kernel:   db "Kernel ", 0
 s_cur:      db "  Current ", 0
 s_drvtbl:   db "DRVTBL: ", 0
@@ -458,7 +458,7 @@ s_saved:    db "Saved DRIVES.TXT", 13, 10, 0
 s_nosave:   db "Could not save DRIVES.TXT", 13, 10, 0
 s_key:      db "Press any key", 0
 
-        include "airdeskq.inc"   ; PC (AirDesk) から終わらせる依頼に答える
+        include "airdeskq.inc"   ; PC (ERA Launcher) から終わらせる依頼に答える
 
 last:                           ; ここまでをファイルに入れる (以下は作業領域)
         outend

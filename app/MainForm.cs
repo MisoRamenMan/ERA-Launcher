@@ -1,4 +1,4 @@
-// MSX AirDesk - Windows アプリ (ESERAMair のランチャーと、DSK イメージ <-> 実 FDD)
+// ERA Launcher - Windows アプリ (ESERAMair のランチャーと、DSK イメージ <-> 実 FDD)
 //  中身は AirDeskCore.cs (airdesk.ps1 と同じ動き)。
 using System;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using System.Windows.Forms;
 
 public class MainForm : Form
 {
-    public const string AppName = "MSX AirDesk";
+    public const string AppName = "ERA Launcher";
     public const string AppVersion = "0.1";
 
     readonly string dataDir;
@@ -358,7 +358,7 @@ public class MainForm : Form
         eseramList.Columns.Add("中身", 520);
         eseramList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) DeleteEseram(false); else if (e.KeyCode == Keys.F5) RefreshEseram(false); };
         var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
-            Text = "AirDesk のファイル (灰色) は消せません。PC フォルダの保管は消しても、次に MSX で使うときに送り直されます。" };
+            Text = "ERA Launcher のファイル (灰色) は消せません。PC フォルダの保管は消しても、次に MSX で使うときに送り直されます。" };
         eseramPage.Controls.Add(eseramList);
         eseramPage.Controls.Add(legend);
         eseramPage.Controls.Add(top);
@@ -408,7 +408,7 @@ public class MainForm : Form
         files = files.Where(f => !f.System).ToList();
         if (files.Count == 0)
         {
-            MessageBox.Show(this, allCache ? "PC フォルダの保管はありません。" : sys.Count > 0 ? "AirDesk が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
+            MessageBox.Show(this, allCache ? "PC フォルダの保管はありません。" : sys.Count > 0 ? "ERA Launcher が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
             return;
         }
         var msg = new StringBuilder();
@@ -417,7 +417,7 @@ public class MainForm : Form
         if (files.Count > 15) msg.AppendLine("  ほか " + (files.Count - 15) + " 個");
         var appIds = files.Where(f => f.AppId != null).Select(f => f.AppId).Distinct().ToList();
         if (appIds.Count > 0) msg.AppendLine().AppendLine("※ アプリのファイルが入っています。消すと " + string.Join(", ", appIds) + " が起動できなくなります (ランチャータブの「最新版を書き込む」で戻せます)。");
-        if (sys.Count > 0) msg.AppendLine().AppendLine("(AirDesk のファイル " + sys.Count + " 個は消しません)");
+        if (sys.Count > 0) msg.AppendLine().AppendLine("(ERA Launcher のファイル " + sys.Count + " 個は消しません)");
         if (MessageBox.Show(this, msg.ToString(), AppName, MessageBoxButtons.OKCancel, appIds.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
         if (await RunOp("ESERAMair のファイルを消す", c => EseramContents.Delete(c, files)))
         {
@@ -580,7 +580,7 @@ public class MainForm : Form
             waitBox.Value = Math.Max(0, Math.Min(30, cat.Wait));
             foreach (var a in cat.Apps)
             {
-                string ini = (a.Id == "FDDLINK" || a.Id == AppDef.PcFolderId) && IniFor(a.Id) == null ? "(AirDesk に内蔵)" : IniFor(a.Id) ?? "";
+                string ini = (a.Id == "FDDLINK" || a.Id == AppDef.PcFolderId) && IniFor(a.Id) == null ? "(ERA Launcher に内蔵)" : IniFor(a.Id) ?? "";
                 if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (最新版を書き込んでください)";
                 var it = new ListViewItem(new[] { a.Id == cat.Auto ? "★" : "", a.Id, a.Title, ini }) { Tag = a.Id };
                 if (missing != null && missing.Contains(a.Id)) it.ForeColor = Color.Firebrick;
@@ -590,7 +590,7 @@ public class MainForm : Form
         shelfList.EndUpdate();
     }
 
-    // アプリ定義の場所: 前に登録したときの .ini か、AirDesk の apps フォルダにある同じ id の .ini
+    // アプリ定義の場所: 前に登録したときの .ini か、ERA Launcher の apps フォルダにある同じ id の .ini
     string IniFor(string id)
     {
         string p;
@@ -658,7 +658,7 @@ public class MainForm : Form
         {
             string ini = IniFor(id);
             if (ini == null && id == "FDDLINK") { fdd = true; continue; }
-            if (ini == null && id == AppDef.PcFolderId) { pc = true; continue; }   // ファイラーは AirDesk に内蔵 (.ini はない)
+            if (ini == null && id == AppDef.PcFolderId) { pc = true; continue; }   // ファイラーは ERA Launcher に内蔵 (.ini はない)
             if (ini == null)
             {
                 using (var d = new OpenFileDialog { Title = id + " のアプリ定義 (.ini) を選ぶ", Filter = "アプリ定義 (*.ini)|*.ini" })
@@ -955,7 +955,11 @@ public class MainForm : Form
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "AirDesk");
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string data = Path.Combine(appData, "ERALauncher");
+        string old = Path.Combine(appData, "AirDesk");      // rename: copy settings from the old AirDesk folder
+        if (!Directory.Exists(data) && Directory.Exists(old))
+            try { Directory.CreateDirectory(data); foreach (var p in Directory.GetFiles(old)) File.Copy(p, Path.Combine(data, Path.GetFileName(p))); } catch { }
         string snap = null, host = null; int tab = 0;
         for (int i = 0; i < args.Length; i++)
         {

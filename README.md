@@ -1,4 +1,4 @@
-# AirDesk（仮）— ESERAMair のランチャーと自動起動
+# ERA Launcher（仮）— ESERAMair のランチャーと自動起動
 
 ESERAMair で MSX アプリを開発・利用するときに、`AUTOEXEC.BAS` を書き換えずにアプリを切り替えるための仕組みです。
 将来のファイラー（DSK/ROM・FDD 操作）の第一歩です。
@@ -8,16 +8,16 @@ ESERAMair で MSX アプリを開発・利用するときに、`AUTOEXEC.BAS` �
 - 電源 ON で自動起動するアプリを選べます（カウントダウン中に何かキーを押すとランチャーに入ります）。
 - アプリを ESC などで BASIC に戻すと、自動でランチャーに戻ります。
 
-## Windows アプリ（build\AirDesk.exe）
+## Windows アプリ（build\ERALauncher.exe）
 
-`.\build.ps1` でできる `build\AirDesk.exe` を起動すると、下のコマンドと同じことを画面から操作できます。
+`.\build.ps1` でできる `build\ERALauncher.exe` を起動すると、下のコマンドと同じことを画面から操作できます。
 
 - **ランチャー**タブ: 登録したアプリの一覧、「▶ MSX で起動」（PC から MSX のアプリを起動）、「■ アプリを終わらせる」、アプリ定義（.ini）のドラッグ＆ドロップで登録、ダブルクリックで最新版を書き込む、ランチャーから外す、自動起動と待ち時間、「ランチャーを入れる…」（最初の 1 回。FDD リンクもランチャーに入ります）
 - **FDD**タブ: DSK → FDD の書き込み（DSK のドラッグ＆ドロップも可）、FDD → DSK の吸い出し、FDD のフォーマット（種類を選ぶ画面が出ます）。MSX がランチャーのメニュー画面にいれば、「FDD ﾘﾝｸ」は PC から起動します
 
 PC からの起動は、MSX がランチャーのメニュー画面にいるときに使えます（ランチャーが約 1.5 秒ごとに `AIRDESK.REQ` を見ています）。FDD リンクや、PC から終わらせられるアプリ（下の「アプリ側の対応」）が動いているときは、終わらせてから起動します。「■ アプリを終わらせる」でも終わらせられます。対応していないアプリが動いているときは、MSX で ESC などを押してランチャーに戻してください。
 
-ランチャーの BASIC と FDDLINK.BIN は AirDesk.exe に入っているので、exe だけでもランチャーと FDD リンクを入れられます。設定（ESERAMair のアドレスなど）は `%APPDATA%\AirDesk\settings.txt` に保存します。
+ランチャーの BASIC と FDDLINK.BIN は ERALauncher.exe に入っているので、exe だけでもランチャーと FDD リンクを入れられます。設定（ESERAMair のアドレスなど）は `%APPDATA%\ERA Launcher\settings.txt` に保存します。
 
 ## 使い方（PC 側のコマンド、このフォルダで）
 
@@ -85,7 +85,7 @@ ESERAMair の空きに 720KB を丸ごと置かなくて済むよう、`DCPY.DAT
 
 ## PC のフォルダを MSX から見る（ファイラー）
 
-AirDesk.exe の「PC フォルダ」タブでフォルダを選び、「▶ 共有を始める」を押すと、MSX のランチャーの「PC ﾉ ﾌｫﾙﾀﾞ」からそのフォルダを見られます（NAS のような使い方）。共有している間は AirDesk.exe を開いておいてください。次に AirDesk.exe を開いたときも、自動で共有を始めます。
+ERALauncher.exe の「PC フォルダ」タブでフォルダを選び、「▶ 共有を始める」を押すと、MSX のランチャーの「PC ﾉ ﾌｫﾙﾀﾞ」からそのフォルダを見られます（NAS のような使い方）。共有している間は ERALauncher.exe を開いておいてください。次に ERALauncher.exe を開いたときも、自動で共有を始めます。
 
 - MSX 側（`AIRPC.BAS`）は「ランチャーを入れる…」で一緒に入ります。入れ直さずに足すときは「MSX 側を準備（ランチャーに入れる）」を押します。
 - ファイルで RET を押すと、何をするかを聞くメニューが出ます（SOFARUN のように）。BAS / BIN は「ｷﾄﾞｳ ｽﾙ」「FDD ﾆ ｺﾋﾟｰ ｽﾙ」、DSK は「FDD ﾆ ｶｷｺﾑ (ﾃﾞｨｽｸ ｲﾒｰｼﾞ)」、ROM は「SCC ﾃﾞ ｷﾄﾞｳ ｽﾙ」「FDD ﾆ ｺﾋﾟｰ ｽﾙ」、そのほかは「FDD ﾆ ｺﾋﾟｰ ｽﾙ」。ESC / BS で取り消し。
@@ -99,7 +99,7 @@ AirDesk.exe の「PC フォルダ」タブでフォルダを選び、「▶ 共�
   - 起動できるのは AB ヘッダがあり 64KB 以下の ROM: 16KB / 32KB の普通の ROM と、コナミ SCC 方式の MegaROM。8000h から起動する 16KB の ROM は 8000h に置きます。ほかの方式の MegaROM や 64KB を超える ROM は PC が断ります（MEGARAM などを使ってください）。
   - `SCCROM.BIN` は SCC カートリッジのスロットを探し（ROM のあるスロット・本体 RAM には触らない）、ROM を 8KB ずつ書き込みます。RET でソフトリセットしてカートリッジとして起動、ESC で取り消してファイラーに戻ります。
   - **SCC カートリッジの RAM は電源を短く切っても残ります**。ROM が残っていると、電源を入れ直してもリセットしても同じ ROM が起動します。戻すには電源を切って 1〜2 分待つか、電源を切って SCC カートリッジを抜きます（抜き差しは必ず電源を切って）。
-  - 確かめ用: `tests\sccram.asm`（SCC カートリッジの RAM 確認。HB-F1XV + スナッチャー SCC でブロック 0-7 = 64KB）、`tests\sct16.asm` / `tests\sct64.asm`（テスト用 ROM。16KB と 64KB SCC MegaROM。8 バンクの切り替えと SCC の音を確認。ESC で SCC の RAM の ROM を消して AirDesk に戻る）。実機で両方とも起動を確認済み。
+  - 確かめ用: `tests\sccram.asm`（SCC カートリッジの RAM 確認。HB-F1XV + スナッチャー SCC でブロック 0-7 = 64KB）、`tests\sct16.asm` / `tests\sct64.asm`（テスト用 ROM。16KB と 64KB SCC MegaROM。8 バンクの切り替えと SCC の音を確認。ESC で SCC の RAM の ROM を消して ERA Launcher に戻る）。実機で両方とも起動を確認済み。
 - **FDD にコピー**: ファイルを ESERAMair に送り、MSX がそれを FDD に写します（`AIRRUN.BAS`。FDD のドライブ文字は `AIRFD.BIN` が FDD リンクと同じ方法で調べる）。MSX-DOS 1 の Disk BASIC には COPY がないので、ランダムファイルで 128 バイトずつ写します。FDD に同じ名前があれば上書きするか聞きます。FDD での名前は 8.3 に縮めます。
 
 | キー（ファイラー） | 動作 |
@@ -130,7 +130,7 @@ boot=CLEAR 200,&HA000:BLOAD"AIRFRAME.BIN":DEFUSR=&HA000:A=USR(0)
 
 ### PC から終わらせられるようにする（アプリ側の対応）
 
-AirDesk.exe の「■ アプリを終わらせる」と、「▶ MSX で起動」でほかのアプリが動いているときは、`AIRDESK.REQ` に `AIRDESK <番号> QUIT` を書きます。アプリがこれに答えれば、MSX で ESC を押さなくても PC から終わらせられます（対応していないアプリは、今までどおり MSX で ESC などを押して戻します）。
+ERALauncher.exe の「■ アプリを終わらせる」と、「▶ MSX で起動」でほかのアプリが動いているときは、`AIRDESK.REQ` に `AIRDESK <番号> QUIT` を書きます。アプリがこれに答えれば、MSX で ESC を押さなくても PC から終わらせられます（対応していないアプリは、今までどおり MSX で ESC などを押して戻します）。
 
 - キー待ちの合間に、約 1.5 秒ごとに `AIRDESK.REQ` を読む（1 行目: `AIRDESK <番号> <コマンド> [引数]`）
 - 起動したときに読んだ番号を覚えておき、それと同じ番号の依頼は無視する（前に残っていた依頼で、すぐ終わってしまわないように）

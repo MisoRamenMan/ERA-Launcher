@@ -124,7 +124,7 @@ public class PcShare
                 Open(seq, list[n], cmd);
                 break;
             default:
-                throw new UserError("知らない依頼です: " + cmd, "AirDesk ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
+                throw new UserError("知らない依頼です: " + cmd, "ERA Launcher ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
         }
     }
 
@@ -271,7 +271,7 @@ public class PcShare
     // ROM: ESERAMair に置いて、SCCROM.BIN で SCC カートリッジ (SCC-I) の RAM に読み込んで起動してもらう
     void RomBoot(int seq, Entry e)
     {
-        if (SccRomBin == null) throw new UserError("SCCROM.BIN がありません", "AirDesk ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
+        if (SccRomBin == null) throw new UserError("SCCROM.BIN がありません", "ERA Launcher ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
         int[] layout = null;
         string name = Place(seq, e, d => layout = RomLayout(d), "SCCROM.BIN", SccRomBin);
         c.PutFile("AIRRUN.BAS", MsxText.Basic(RomBasic(name, layout[0], layout[1]), "AIRRUN.BAS"));
@@ -315,7 +315,7 @@ public class PcShare
     void CopyFile(int seq, Entry e)
     {
         if (e.IsDir || e.IsUp) throw new UserError("フォルダはコピーできません", "ﾌｫﾙﾀﾞﾊ ｺﾋﾟｰ ﾃﾞｷﾏｾﾝ");
-        if (AirFdBin == null) throw new UserError("AIRFD.BIN がありません", "AirDesk ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
+        if (AirFdBin == null) throw new UserError("AIRFD.BIN がありません", "ERA Launcher ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
         string name = Place(seq, e, null, "AIRFD.BIN", AirFdBin);
         string dst = DosName(e.Name, name);
         long size = new FileInfo(e.Full).Length;
@@ -529,14 +529,14 @@ public class EseramFile
 {
     public string Name, Use, Detail;
     public long Size;
-    public bool System;         // AirDesk が動くのに要るファイル (消させない)
+    public bool System;         // ERA Launcher が動くのに要るファイル (消させない)
     public bool Cached;         // PC フォルダから送って保管しているファイル (消してもよい。次に使うとき送り直す)
     public string AppId;        // アプリのファイル (消すとそのアプリが動かなくなる)
 }
 
 public static class EseramContents
 {
-    public const string UseAirDesk = "AirDesk", UsePc = "PC フォルダの保管", UseOther = "その他";
+    public const string UseAirDesk = "ERA Launcher", UsePc = "PC フォルダの保管", UseOther = "その他";
 
     static readonly Dictionary<string, string> SystemFiles = new Dictionary<string, string>
     {
@@ -596,10 +596,10 @@ public static class EseramContents
         return Classify(c.ListFiles(), cat, PcShare.Cache.Load(c));
     }
 
-    // 消す (AirDesk のファイルは断る)。PC フォルダの保管なら目録からも外す
+    // 消す (ERA Launcher のファイルは断る)。PC フォルダの保管なら目録からも外す
     public static void Delete(EseramClient c, IList<EseramFile> files)
     {
-        if (files.Any(f => f.System)) throw new Exception("AirDesk が使うファイルは消せません: " + string.Join(", ", files.Where(f => f.System).Select(f => f.Name)));
+        if (files.Any(f => f.System)) throw new Exception("ERA Launcher が使うファイルは消せません: " + string.Join(", ", files.Where(f => f.System).Select(f => f.Name)));
         foreach (var f in files) c.DeleteFile(f.Name);
         if (files.Any(f => f.Cached))
         {

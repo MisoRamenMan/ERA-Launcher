@@ -1,4 +1,4 @@
-10 ' AirDesk boot: auto start  (UTF-8 source. airdesk.ps1 converts it to MSX code)
+10 ' ERA Launcher boot: auto start  (UTF-8 source. airdesk.ps1 converts it to MSX code)
 20 SCREEN 0:WIDTH 40:COLOR 15,4,4:KEY OFF:DEFINT A-Z:CLS
 22 ' memory top at power on: <ID>.APP line 20 restores it when coming back from an app
 24 ON ERROR GOTO 290:OPEN "AIRDESK.MEM" FOR OUTPUT AS #1:PRINT #1,PEEK(&HFC4A)+PEEK(&HFC4B)*256!:CLOSE #1
@@ -11,7 +11,7 @@
 100 CLOSE #1:ON ERROR GOTO 0
 110 IF T$="" THEN RUN "AIRDESK.BAS"
 120 IF W<=0 GOTO 200
-130 LOCATE 2,7:PRINT "AirDesk"
+130 LOCATE 2,7:PRINT "ERA Launcher"
 140 LOCATE 2,9:PRINT LEFT$(T$,36)
 150 LOCATE 2,10:PRINT "ｦ ｼﾞﾄﾞｳｷﾄﾞｳｼﾏｽ"
 160 LOCATE 2,15:PRINT "ﾅﾆｶ ｷｰｦ ｵｽﾄ ﾗﾝﾁｬｰﾆ ｲｷﾏｽ"
