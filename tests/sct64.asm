@@ -4,10 +4,6 @@
 ;  プログラムはブロック 0 (4000h-5FFFh) の中だけで動く。
 CHPUT   equ 00A2h
 INITXT  equ 006Ch
-RSLREG  equ 0138h
-ENASLT  equ 0024h
-EXPTBL  equ 0FCC1h
-SLTTBL  equ 0FCC5h
 
         output "build/SCCT64.ROM"
         org 4000h
@@ -121,11 +117,7 @@ init:   call INITXT
         ld a,2
         ld (9000h),a
 
-        ld hl,m_end
-        call puts
-        ei
-.l:     halt
-        jr .l
+        jp esc_wait
 
 wait:   ld de,450
 .d:     ld b,0
@@ -156,7 +148,7 @@ m_ng:   db "NG  ", 0
 m_bank_ok: db "ﾊﾞﾝｸ ｷﾘｶｴ: OK (8 ﾌﾞﾛｯｸ)", 13, 10, 0
 m_bank_ng: db "ﾊﾞﾝｸ ｷﾘｶｴ: NG ｱﾘ", 13, 10, 0
 m_sound: db 13, 10, "SCC ﾉ ｵﾄ: ﾋﾟ ﾎﾟ", 13, 10, 0
-m_end:  db 13, 10, "ﾃﾞﾝｹﾞﾝｦ ｷﾙﾄ AirDesk ﾆ ﾓﾄﾞﾘﾏｽ", 0
+        include "sctesc.inc"
 
         ds 5FF0h - $, 0FFh
         db "SCCBLK", 0

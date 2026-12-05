@@ -27,11 +27,7 @@ init:   call INITXT
 .ng:    ld hl,m_ng
 .p:     call puts
         call BEEP
-        ld hl,m_end
-        call puts
-        ei
-.l:     halt
-        jr .l
+        jp esc_wait
 
 puts:   ld a,(hl)
         or a
@@ -45,7 +41,7 @@ m_title: db "SCC ROM TEST (16KB ROM)", 13, 10, 13, 10
          db "ROM ｶﾞ ｷﾄﾞｳ ｼﾏｼﾀ", 13, 10, 0
 m_ok:   db "16KB ﾉ ｻｲｺﾞﾏﾃﾞ ﾖﾒﾏｼﾀ: OK", 13, 10, 0
 m_ng:   db "16KB ﾉ ｻｲｺﾞｶﾞ ﾁｶﾞｲﾏｽ: NG", 13, 10, 0
-m_end:  db 13, 10, "ﾃﾞﾝｹﾞﾝｦ ｷﾙﾄ AirDesk ﾆ ﾓﾄﾞﾘﾏｽ", 0
+        include "sctesc.inc"
 
         ds 7FF0h - $, 0FFh
         db "END-16K!"
