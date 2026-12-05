@@ -125,6 +125,12 @@ public static class LaunchEmu
         Check(Sts() == "AIRDESK 8 MENU", "HOLD のあとは QUIT に MENU");
         Req(9, "PING");
         Check(Sts() == "AIRDESK 9 COMMAND", "知らない依頼に COMMAND");
+        files["AIRDESK.CAT"] = sjis.GetBytes(Cat("AIRDECK", 1, "AIRPC,PCﾌｫﾙﾀﾞ", "AIRDECK,My Deck  Sound test 2", "AIRFRAME,AirFrame  ｲﾗｽﾄ ﾋﾞｭｰﾜ", "KEYCHK,KEYﾁｪｯｶｰ"));
+        Req(50, "LOAD");
+        Check(Sts() == "AIRDESK 50 OK", "LOAD に OK: " + Sts());
+        Check(Row(9).Contains("My Deck") && Row(9).Contains("Sound test 2") && !Row(9).Contains("SCC"), "LOAD で PC が変えたタイトルを読み直す: " + Row(9).Trim());
+        Check((gat[9, 6] & 15) == 13, "読み直してもカーソルはそのまま");
+        Png("launcher-reload.png");
         Req(10, "RUN NOSUCH");
         Check(Sts() == "AIRDESK 10 NOAPP", "ないアプリに NOAPP");
         Req(11, "RUN AIRFRAME");

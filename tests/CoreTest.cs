@@ -127,7 +127,7 @@ public static class CoreTest
         var sh = new Shelf(c);
         Func<string, string> text = n => { var b = c.GetFile(n); return b == null ? null : sjis.GetString(b); };
 
-        Console.WriteLine("--- ランチャーを入れる");
+        Console.WriteLine("--- MSX をセットアップ (ランチャーを入れる)");
         c.PutFile("AUTOEXEC.BAS", Encoding.ASCII.GetBytes("10 BLOAD \"AIRDECK.BIN\"\r\n"));
         Check(sh.Read() == null, "最初はランチャーがない");
         Check(sh.BackupConflict() == null, "BAK がなければ衝突しない");
@@ -248,6 +248,35 @@ public static class CoreTest
         Check(text("AIRPC.APP") != null && text("AIRPC.APP").StartsWith("10 RUN\"AIRPC.BAS\""), "AIRPC.APP: " + text("AIRPC.APP"));
         var pcat = sh.Read();
         Check(pcat.Apps[0].Id == "AIRPC" && pcat.Apps.Count(a => a.Id == "AIRPC") == 1, "ランチャーの先頭に 1 つだけ登録");
+
+        Console.WriteLine("--- タイトルを変える");
+        Check(AppTitle.Make(" My  Folder ", " files on PC ") == "My Folder  files on PC", "名前と説明を空白 2 つでつなぐ (名前の中の連続した空白は 1 つに)");
+        Check(AppTitle.Make("Tool", "") == "Tool", "説明なし");
+        Check(AppTitle.Make("ﾂｰﾙ", "") == "ﾂｰﾙ", "半角カナはそのまま");
+        Check(AppTitle.Make("プレイヤー", "ガイド・ヴ") == "ﾌﾟﾚｲﾔｰ  ｶﾞｲﾄﾞ･ｳﾞ", "全角カタカナは半角カナに (濁点は分ける): " + AppTitle.Make("プレイヤー", "ガイド・ヴ"));
+        Check(AppTitle.Make("ぱそこん", "ＭＳＸ　２＋") == "はﾟそこん  MSX 2+", "ひらがなはそのまま (濁点は ﾟ)、全角英数は半角に");
+        Check(AppTitle.Make("♠♥ あ", "") == "♠♥ あ", "トランプの記号");
+        Check(Throws(() => AppTitle.Make("漢字", "")) != null, "漢字は断る");
+        Check(Throws(() => AppTitle.Make("ゐ", "")) != null, "MSX にない字は断る");
+        var mb = MsxChars.Encode("AIRDECK,をあそたんｱﾝ♠●¥", "t");
+        Check(mb.SequenceEqual(new byte[] { 0x41, 0x49, 0x52, 0x44, 0x45, 0x43, 0x4B, 0x2C, 0x86, 0x91, 0x9F, 0xE0, 0xFD, 0xB1, 0xDD, 0x80, 0x85, 0x5C }), "MSX の文字コード: " + BitConverter.ToString(mb));
+        Check(MsxChars.Decode(mb) == "AIRDECK,をあそたんｱﾝ♠●\\", "MSX の文字コードから戻す");
+        sh.SetTitle("AIRPC", "ぱそこん  ﾌｫﾙﾀﾞ");
+        var rawCat = c.GetFile(Catalog.FileName);
+        Check(sh.Read().Find("AIRPC").Title == "はﾟそこん  ﾌｫﾙﾀﾞ", "ひらがなのタイトルを AIRDESK.CAT に書いて読み戻す (濁点は分ける)");
+        Check(rawCat.Contains((byte)0xEA) && rawCat.Contains((byte)0xDF) && rawCat.Contains((byte)0x9F), "ひらがなは MSX の文字コード (は = EAh、ﾟ = DFh、そ = 9Fh) で書く");
+        Check(Throws(() => AppTitle.Make("A,B", "")) != null, "「,」は断る");
+        Check(Throws(() => AppTitle.Make("", "x")) != null, "名前なしは断る");
+        Check(Throws(() => AppTitle.Make(new string('A', 25), "")) != null && Throws(() => AppTitle.Make("A", new string('B', 35))) != null, "名前 24 文字・説明 34 文字まで");
+        string tn, td;
+        AppTitle.Split("AirDeck  SCC ﾌﾟﾚｲﾔｰ", out tn, out td);
+        Check(tn == "AirDeck" && td == "SCC ﾌﾟﾚｲﾔｰ", "名前と説明に分ける: " + tn + " / " + td);
+        sh.SetTitle("AIRPC", "My Folder  files on PC");
+        Check(sh.Read().Find("AIRPC").Title == "My Folder  files on PC", "AIRDESK.CAT のタイトルを書き換える");
+        sh.InstallPcFolder(airpc);
+        Check(sh.Read().Find("AIRPC").Title == "My Folder  files on PC", "MSX をセットアップし直しても PC で付けたタイトルは残る");
+        Check(Throws(() => sh.SetTitle("NOSUCH", "X")) != null, "ランチャーにない ID は断る");
+        sh.SetTitle("AIRPC", AppDef.PcFolder().Title);
         string bdir = Path.GetDirectoryName(args[3]);
         PcShareTest(c, text, File.ReadAllBytes(Path.Combine(bdir, "AIRFD.BIN")));
 

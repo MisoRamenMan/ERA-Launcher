@@ -194,6 +194,71 @@ public static class MsxText
     }
 }
 
+// MSX の文字コード (日本の MSX の文字の並び)。Shift_JIS と違い、80h-9Fh・E0h-FDh にひらがなや記号がある
+//  20h-7Eh 英数字・記号 / 80h-85h ♠♥♣♦○● / 86h-8Fh をぁぃぅぇぉゃゅょっ / 91h-9Fh あ-そ / A1h-DFh 半角カナ / E0h-FDh た-ん
+//  (01h-1Fh の漢字などの図形文字は、ランチャーが罫線・アイコンに置き換えて使うので扱わない)
+//  ランチャーの一覧 (AIRDESK.CAT) はこの文字コードで書く。ランチャーは ROM の文字をそのまま描くので、ここにある字はすべて出る
+public static class MsxChars
+{
+    static readonly char[] toChar = new char[256];
+    static readonly Dictionary<char, byte> toByte = new Dictionary<char, byte>();
+    // 全角で打った字を MSX にある字に直す (カタカナ → 半角カナ、句読点など)
+    const string FullKana = "ァアィイゥウェエォオカキクケコサシスセソタチッツテトナニヌネノハヒフヘホマミムメモャヤュユョヨラリルレロワヲンー・「」、。";
+    const string HalfKana = "ｧｱｨｲｩｳｪｴｫｵｶｷｸｹｺｻｼｽｾｿﾀﾁｯﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓｬﾔｭﾕｮﾖﾗﾘﾙﾚﾛﾜｦﾝｰ･｢｣､｡";
+
+    static MsxChars()
+    {
+        for (int i = 0x20; i <= 0x7E; i++) Map((byte)i, (char)i);
+        Map(0x80, "♠♥♣♦○●をぁぃぅぇぉゃゅょっ");
+        Map(0x91, "あいうえおかきくけこさしすせそ");
+        for (int i = 0xA1; i <= 0xDF; i++) Map((byte)i, (char)(0xFF61 + i - 0xA1));
+        Map(0xE0, "たちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわん");
+        toByte['¥'] = 0x5C;     // 日本の MSX では 5Ch は ¥
+    }
+    static void Map(byte b, char c) { toChar[b] = c; toByte[c] = b; }
+    static void Map(byte first, string s) { for (int i = 0; i < s.Length; i++) Map((byte)(first + i), s[i]); }
+
+    // 打った字を MSX にある字の形にそろえる (全角英数 → 半角、カタカナ → 半角カナ、濁点は ﾞ ﾟ に分ける)。ない字はそのまま残す
+    public static string Normalize(string s)
+    {
+        var sb = new StringBuilder();
+        foreach (char c0 in (s ?? "").Normalize(NormalizationForm.FormD))
+        {
+            char c = c0;
+            int k = FullKana.IndexOf(c);
+            if (k >= 0) c = HalfKana[k];
+            else if (c >= 0xFF01 && c <= 0xFF5E) c = (char)(c - 0xFEE0);
+            else if (c == '　') c = ' ';
+            else if (c == '゙' || c == '゛') c = 'ﾞ';
+            else if (c == '゚' || c == '゜') c = 'ﾟ';
+            sb.Append(c);
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC);   // 濁点は ﾞ ﾟ にしたので、ひらがな・カナにはくっつかない
+    }
+
+    public static bool Has(char c) { return toByte.ContainsKey(c); }
+
+    public static byte[] Encode(string s, string what)
+    {
+        var b = new byte[s.Length];
+        for (int i = 0; i < s.Length; i++)
+        {
+            byte x;
+            if (s[i] == '\r' || s[i] == '\n') x = (byte)s[i];
+            else if (!toByte.TryGetValue(s[i], out x)) throw new Exception(what + " に MSX で表示できない文字があります: " + s[i]);
+            b[i] = x;
+        }
+        return b;
+    }
+
+    public static string Decode(byte[] b)
+    {
+        var sb = new StringBuilder(b.Length);
+        foreach (byte x in b) sb.Append(x == 13 || x == 10 ? (char)x : toChar[x] != '\0' ? toChar[x] : '?');
+        return sb.ToString();
+    }
+}
+
 // ---------------------------------------------------------------- ランチャー
 public class ShelfApp
 {
@@ -211,7 +276,7 @@ public class Catalog
 
     public static Catalog Parse(byte[] b)
     {
-        string t = MsxText.Decode(b.Where(x => x != 0x1A).ToArray());
+        string t = MsxChars.Decode(b.Where(x => x != 0x1A).ToArray());
         var lines = t.Replace("\r\n", "\n").Split('\n');
         if (lines.Length < 3 || lines[0] != Magic) throw new Exception(FileName + " の形式が違います");
         var c = new Catalog { Auto = lines[1].Trim() };
@@ -228,10 +293,42 @@ public class Catalog
     {
         var lines = new List<string> { Magic, Auto, Wait.ToString() };
         lines.AddRange(Apps.Select(a => a.Id + "," + a.Title));
-        return MsxText.Bytes(string.Join("\r\n", lines) + "\r\n", FileName);
+        return MsxChars.Encode(string.Join("\r\n", lines) + "\r\n", FileName);   // MSX の文字コード (ひらがなも書ける)
     }
 
     public ShelfApp Find(string id) { return Apps.FirstOrDefault(a => a.Id == id); }
+}
+
+// PC で付けるタイトル。MSX のランチャーは「名前  説明」(空白 2 つで区切る) を、名前 24 文字・説明 34 文字の欄に出す
+//  MSX で表示できる字 (MsxChars: 英数字・記号・半角カナ・ひらがな・♠♥♣♦○●) だけ。全角カタカナなどは MsxChars.Normalize で直してから渡す
+//  "," は AIRDESK.CAT の区切りなので使えない。濁点 ﾞ ﾟ も 1 文字に数える (MSX の画面でも 1 文字分)
+public static class AppTitle
+{
+    public const int NameMax = 24, DescMax = 34;
+
+    public static string Make(string name, string desc)
+    {
+        name = Regex.Replace(MsxChars.Normalize(name).Trim(), " {2,}", " ");
+        desc = MsxChars.Normalize(desc).Trim();
+        if (name.Length == 0) throw new Exception("名前を入れてください");
+        if (name.Length > NameMax) throw new Exception("名前は " + NameMax + " 文字までです (濁点も 1 文字に数えます)");
+        if (desc.Length > DescMax) throw new Exception("説明は " + DescMax + " 文字までです (濁点も 1 文字に数えます)");
+        foreach (var s in new[] { name, desc })
+            foreach (char ch in s)
+            {
+                if (ch == ',') throw new Exception("「,」は使えません");
+                if (!MsxChars.Has(ch)) throw new Exception("MSX で表示できない文字があります: " + ch + "\n(英数字・記号・カナ・ひらがな・♠♥♣♦○● が使えます。漢字は使えません)");
+            }
+        return desc.Length > 0 ? name + "  " + desc : name;
+    }
+
+    // MSX のランチャーと同じ分け方 (最初の 2 つ以上の空白で名前と説明に分ける)
+    public static void Split(string title, out string name, out string desc)
+    {
+        var m = Regex.Match(title ?? "", "^(.*?) {2,}(.*)$");
+        if (m.Success) { name = m.Groups[1].Value; desc = m.Groups[2].Value.Trim(); }
+        else { name = (title ?? "").Trim(); desc = ""; }
+    }
 }
 
 // ESERAMair に書き込むアプリのファイル (PC のファイルか、アプリに埋め込んだデータ)
@@ -323,7 +420,7 @@ public class AppDef
         return a;
     }
 
-    // ファイラー (PC のフォルダを見る。MSX 側は AIRPC.BAS。ランチャーを入れると一緒に入る)
+    // ファイラー (PC のフォルダを見る。MSX 側は AIRPC.BAS。MSX をセットアップすると一緒に入る)
     public const string PcFolderId = "AIRPC";
     public static AppDef PcFolder()
     {
@@ -345,7 +442,7 @@ public class Shelf
     public Catalog ReadInstalled()
     {
         var cat = Read();
-        if (cat == null) throw new Exception("ランチャーがまだありません。先に「ランチャーを入れる」を実行してください");
+        if (cat == null) throw new Exception("ランチャーがまだありません。先に「MSX をセットアップ…」を実行してください");
         return cat;
     }
 
@@ -378,7 +475,7 @@ public class Shelf
     //  airdeskBin: メニュー本体のマシン語 (AIRDESK.BIN)。AIRDESK.BAS はそれを呼ぶ入口
     public string Install(string airdeskBas, string autoexecBas, bool force, string airpcBas = null, byte[] airdeskBin = null)
     {
-        string msg = "ランチャーを入れました。";
+        string msg = "MSX をセットアップしました (ランチャーを入れました)。";
         var cur = c.GetFile("AUTOEXEC.BAS");
         if (cur != null && !IsOurAutoexec(cur))
         {
@@ -426,7 +523,7 @@ public class Shelf
             cat.Apps.Insert(0, new ShelfApp { Id = pc.Id, Title = pc.Title });
             Write(cat);
         }
-        else if (have.Title != pc.Title) { have.Title = pc.Title; Write(cat); }   // 名前を変えたとき (PC ﾉ ﾌｫﾙﾀﾞ → PCﾌｫﾙﾀﾞ)
+        else if (have.Title == "PC ﾉ ﾌｫﾙﾀﾞ") { have.Title = pc.Title; Write(cat); }   // 前の版の名前だけ直す (PC で付けたタイトルはそのまま)
     }
 
     // アプリを登録して、ファイルを書き込む (登録済みなら最新版に書き直す)
@@ -455,6 +552,18 @@ public class Shelf
             if (a.Hidden) { if (e != null) { cat.Apps.Remove(e); if (cat.Auto == a.Id) cat.Auto = ""; } }
             else if (e != null) e.Title = a.Title; else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title });
         }
+        Write(cat);
+    }
+
+    // タイトルを変える (PC で付けたタイトル。AppTitle.Make で作ったもの)
+    public void SetTitle(string id, string title)
+    {
+        title = MsxChars.Normalize(title);
+        MsxChars.Encode(title, "タイトル");
+        var cat = ReadInstalled();
+        var e = cat.Find(id);
+        if (e == null) throw new Exception(id + " はランチャーにありません");
+        e.Title = title;
         Write(cat);
     }
 
@@ -790,6 +899,9 @@ public class LauncherLink
 
     // MSX の時計 (MSX2 の RTC) を PC の時刻 (Windows がネットで合わせたもの) に合わせる。"TIME HH:MM:SS YY/MM/DD"。ランチャーのメニュー画面のときだけ "OK" が返る
     public bool SetTime(int timeoutMs = 3000) { return Ask("TIME " + DateTime.Now.ToString("HH:mm:ss yy/MM/dd", System.Globalization.CultureInfo.InvariantCulture), timeoutMs) == "OK"; }
+
+    // AIRDESK.CAT を読み直してもらう (タイトルを変えたときなど)。ランチャーが開いていれば "OK" (PCﾌｫﾙﾀﾞ の中ならランチャーに戻ったときに読み直す)
+    public bool Reload(int timeoutMs = 3000) { return Ask("LOAD", timeoutMs) == "OK"; }
 
     // 動いているアプリに終わってもらう。"OK" (対応したアプリが終わった) / "FDD" (FDD リンクを終わらせた) / "MENU" (ランチャーのメニュー画面) / null (返事なし)
     public static string QuitApp(EseramClient c)

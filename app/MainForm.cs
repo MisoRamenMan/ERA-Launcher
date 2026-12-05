@@ -82,10 +82,9 @@ public class MainForm : Form
 
         tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
         tabs.TabPages.Add(BuildShelfTab());
-        tabs.TabPages.Add(BuildFddTab());
         tabs.TabPages.Add(BuildPcTab());
         tabs.TabPages.Add(BuildEseramTab());
-        tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == eseramPage) RefreshEseram(true); };
+        tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == eseramPage || tabs.SelectedTab == pcPage) RefreshEseram(true); };
 
         // 下: 進み具合と記録
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(8, 4, 8, 6) };
@@ -125,17 +124,19 @@ public class MainForm : Form
         shelfList.DragEnter += (s, e) => { if (DroppedFiles(e.Data, ".ini").Length > 0) e.Effect = DragDropEffects.Copy; };
         shelfList.DragDrop += (s, e) => AddApps(DroppedFiles(e.Data, ".ini"));
         shelfList.DoubleClick += (s, e) => PushSelected();
-        shelfList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveSelected(); };
+        shelfList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveSelected(); else if (e.KeyCode == Keys.F2) RenameSelected(); };
         actionControls.Add(shelfList);
 
-        var side = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 214, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 0, 0, 0), AutoScroll = true };
+        var side = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 214 + SystemInformation.VerticalScrollBarWidth, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 0, 0, 0), AutoScroll = true };
         var launch = MakeButton("▶ MSX で起動", (s, e) => LaunchSelected(), 190, 36);
         launch.Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold); launch.ForeColor = Accent; launch.Margin = new Padding(0, 0, 0, 6);
         side.Controls.Add(launch);
-        var stop = MakeButton("■ アプリを終わらせる", (s, e) => StopApp(), 190, 30); stop.Margin = new Padding(0, 0, 0, 12);
+        var stop = MakeButton("■ アプリを終わらせる", (s, e) => StopApp(), 190, 30); stop.Margin = new Padding(0, 0, 0, 2);
         side.Controls.Add(stop);
+        side.Controls.Add(MakeHeading("アプリ"));
         side.Controls.Add(MakeButton("アプリを追加…", (s, e) => AddAppsDialog()));
-        side.Controls.Add(MakeButton("最新版を書き込む", (s, e) => PushSelected()));
+        side.Controls.Add(MakeButton("選んだアプリを更新", (s, e) => PushSelected()));
+        side.Controls.Add(MakeButton("タイトルを変える…", (s, e) => RenameSelected()));
         side.Controls.Add(MakeButton("ランチャーから外す", (s, e) => RemoveSelected()));
         side.Controls.Add(MakeHeading("電源 ON での自動起動"));
         side.Controls.Add(MakeButton("選んだアプリを自動起動", (s, e) => SetAuto(true)));
@@ -147,43 +148,17 @@ public class MainForm : Form
         waitRow.Controls.Add(new Label { Text = "秒", AutoSize = true, Margin = new Padding(4, 6, 0, 0) });
         side.Controls.Add(waitRow);
         actionControls.Add(waitBox);
-        side.Controls.Add(MakeHeading("はじめに 1 回だけ"));
-        side.Controls.Add(MakeButton("ランチャーを入れる…", (s, e) => Install()));
+        side.Controls.Add(MakeHeading("MSX 側の準備"));
+        side.Controls.Add(MakeButton("MSX をセットアップ…", (s, e) => Install()));
+        side.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(190, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 6),
+            Text = "はじめてのときと、ERA Launcher を新しくしたときに" });
 
         shelfNote = new Label { Dock = DockStyle.Top, Height = 44, ForeColor = Color.FromArgb(90, 90, 100), Padding = new Padding(0, 0, 0, 6),
-            Text = "アプリ定義 (apps\\*.ini) をここにドラッグ＆ドロップすると、ランチャーに登録してファイルを書き込みます。ダブルクリックで最新版を書き込みます。\n" +
+            Text = "アプリ定義 (apps\\*.ini) をここにドラッグ＆ドロップすると、ランチャーに登録してファイルを書き込みます。ダブルクリックでそのアプリを更新します (PC にある最新のファイルを書き直す)。\n" +
                    "「▶ MSX で起動」は、ほかのアプリが動いていれば終わらせてから起動します (PC から終わらせられないアプリは、MSX で ESC などを押して戻してください)。" };
         page.Controls.Add(shelfList);
         page.Controls.Add(side);
         page.Controls.Add(shelfNote);
-        return page;
-    }
-
-    TabPage BuildFddTab()
-    {
-        var page = new TabPage("FDD") { Padding = new Padding(12), UseVisualStyleBackColor = true, AllowDrop = true };
-        page.DragEnter += (s, e) => { if (DroppedFiles(e.Data, ".dsk").Length == 1) e.Effect = DragDropEffects.Copy; };
-        page.DragDrop += (s, e) => { var f = DroppedFiles(e.Data, ".dsk"); if (f.Length == 1) WriteDsk(f[0]); };
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-        flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(620, 0), Margin = new Padding(0, 0, 0, 12), ForeColor = Color.FromArgb(60, 60, 70),
-            Text = "MSX がランチャーのメニュー画面にいれば、PC から「FDD ﾘﾝｸ」を起動してから始めます。FDD は自動で見つけます (ドライブ文字は気にしなくて大丈夫です)。\n" +
-                   "書き込みとフォーマットは、MSX の画面で確認 (RET) してから始まります。MSX で ESC を押すと中止できます。" });
-        var big = new Font("Yu Gothic UI", 11f, FontStyle.Bold);
-        Button w = MakeButton("DSK → FDD   書き込む…", (s, e) => WriteDskDialog(), 320, 52); w.Font = big; w.ForeColor = Accent;
-        Button r = MakeButton("FDD → DSK   吸い出す…", (s, e) => ReadDsk(), 320, 52); r.Font = big; r.ForeColor = Accent;
-        Button f2 = MakeButton("FDD をフォーマット…", (s, e) => FormatFdd(), 320, 52); f2.Font = big;
-        flow.Controls.Add(w);
-        flow.Controls.Add(new Label { Text = "DSK ファイルをこのタブにドラッグ＆ドロップしても書き込めます。FDD は DSK と同じ形式でフォーマットしておいてください。", AutoSize = true, MaximumSize = new Size(620, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 14) });
-        flow.Controls.Add(r);
-        flow.Controls.Add(new Label { Text = "720KB / 360KB の FDD を DSK イメージに保存します。", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 14) });
-        flow.Controls.Add(f2);
-        flow.Controls.Add(new Label { Text = "MSX のディスク ROM が持っている形式 (2DD など) でフォーマットします。1 分ほどかかります。", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 20) });
-        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
-        row.Controls.Add(MakeButton("FDD リンクを終わらせる", (s, e) => StopApp(), 156, 30));
-        row.Controls.Add(new Label { Width = 8 });
-        row.Controls.Add(MakeButton("FDD リンクを ESERAMair に入れる", (s, e) => AddApps(null, true), 156 + 40, 30));
-        flow.Controls.Add(row);
-        page.Controls.Add(flow);
         return page;
     }
 
@@ -256,14 +231,58 @@ public class MainForm : Form
         };
         var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
             Text = "MSX の画面に今出ているページは太字。? や ~ が付いた名前は MSX で読めない文字・長すぎる名前です (PC で名前を変えると見やすくなります)。" };
+        // ---- ESERAMair に残している写し (MSX に送ったファイル)
+        //  (場所を取らないよう 1 行だけ。一覧と削除は別の画面)
+        var cachePanel = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
+        cacheSummary = new Label { AutoSize = true, ForeColor = Color.FromArgb(60, 60, 70), Margin = new Padding(0, 8, 10, 0), Text = "ESERAMair に残している写し: (まだ読んでいません)" };
+        var cShow = MakeButton("写しを見る・消す…", (s, e) => ShowCopies(), 160);
+        cShow.Margin = new Padding(0, 2, 0, 0);
+        cachePanel.Controls.Add(cacheSummary);
+        cachePanel.Controls.Add(cShow);
+
         page.Controls.Add(pcList);
         page.Controls.Add(legend);
+        page.Controls.Add(cachePanel);
         page.Controls.Add(flow);
+        pcPage = page;
         pcFolderBox.TextChanged += (s, e) => { pcViewDir = ""; RefreshPcView(); };
         RefreshPcView();
         return page;
     }
 
+    TabPage pcPage;
+    Label cacheSummary;
+    List<EseramFile> copies = new List<EseramFile>();     // ESERAMair に残している写し (最後に読んだもの)
+
+    // 写しの一覧 (選んで消せる)
+    async void ShowCopies()
+    {
+        if (!await RefreshEseramTask(false)) return;   // 最新の一覧で開く
+        using (var f = new Form { Text = "ESERAMair に残している写し", StartPosition = FormStartPosition.CenterParent, Size = new Size(760, 420), MinimizeBox = false, ShowInTaskbar = false, Font = Font, Padding = new Padding(10) })
+        {
+            var note = new Label { Dock = DockStyle.Top, AutoSize = true, MaximumSize = new Size(720, 0), ForeColor = Color.FromArgb(60, 60, 70), Padding = new Padding(0, 0, 0, 8),
+                Text = "MSX に送ったファイルは、次にすぐ使えるよう ESERAMair に残しています。空きが足りなくなると古いものから消します。\n消しても、次に MSX で使うときに PC から送り直します。" };
+            var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true };
+            list.Columns.Add("ESERAMair での名前", 140);
+            list.Columns.Add("大きさ", 70, HorizontalAlignment.Right);
+            list.Columns.Add("PC のファイル", 500);
+            foreach (var c in copies) list.Items.Add(new ListViewItem(new[] { c.Name, Kb(c.Size), c.Detail }) { Tag = c });
+            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
+            Func<bool, Task> del = async all =>
+            {
+                if (await DeleteEseram(list, all)) f.Close();
+            };
+            var b1 = MakeButton("選んだ写しを消す…", async (s, e) => await del(false), 160);
+            var b2 = MakeButton("すべて消す…", async (s, e) => await del(true), 120);
+            var b3 = MakeButton("閉じる", (s, e) => f.Close(), 90);
+            foreach (var b in new[] { b1, b2, b3 }) { b.Margin = new Padding(0, 0, 8, 0); row.Controls.Add(b); }
+            list.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Delete) await del(false); };
+            f.Controls.Add(list);
+            f.Controls.Add(row);
+            f.Controls.Add(note);
+            f.ShowDialog(this);
+        }
+    }
     // ---- MSX からの見え方 (PcShare.Entries と同じ並び・同じ名前で表示する)
     ListView pcList;
     CheckBox pcFollowBox;
@@ -356,9 +375,8 @@ public class MainForm : Form
         eseramBar = new ProgressBar { Width = 520, Height = 14, Margin = new Padding(0, 0, 0, 8) };
         var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
         var reload = MakeButton("読み直す", (s, e) => RefreshEseram(false), 110);
-        var del = MakeButton("選んだファイルを消す…", (s, e) => DeleteEseram(false), 180);
-        var delCache = MakeButton("PC フォルダの保管をすべて消す…", (s, e) => DeleteEseram(true), 240);
-        foreach (var b in new[] { reload, del, delCache }) { b.Margin = new Padding(0, 0, 8, 6); row.Controls.Add(b); }
+        var del = MakeButton("選んだファイルを消す…", async (s, e) => await DeleteEseram(eseramList, false), 180);
+        foreach (var b in new[] { reload, del }) { b.Margin = new Padding(0, 0, 8, 6); row.Controls.Add(b); }
         top.Controls.Add(eseramSummary);
         top.Controls.Add(eseramBar);
         top.Controls.Add(row);
@@ -367,9 +385,9 @@ public class MainForm : Form
         eseramList.Columns.Add("名前", 130);
         eseramList.Columns.Add("大きさ", 80, HorizontalAlignment.Right);
         eseramList.Columns.Add("中身", 520);
-        eseramList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) DeleteEseram(false); else if (e.KeyCode == Keys.F5) RefreshEseram(false); };
+        eseramList.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Delete) await DeleteEseram(eseramList, false); else if (e.KeyCode == Keys.F5) RefreshEseram(false); };
         var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
-            Text = "ERA Launcher のファイル (灰色) は消せません。PC フォルダの保管は消しても、次に MSX で使うときに送り直されます。" };
+            Text = "ERA Launcher のファイル (灰色) は消せません。PC フォルダから MSX に送った写しは、PC フォルダタブで見られます。" };
         eseramPage.Controls.Add(eseramList);
         eseramPage.Controls.Add(legend);
         eseramPage.Controls.Add(top);
@@ -378,14 +396,21 @@ public class MainForm : Form
 
     static string Kb(long b) { return ((b + 1023) / 1024).ToString("N0") + " KB"; }
 
-    async void RefreshEseram(bool quiet)
+    async void RefreshEseram(bool quiet) { await RefreshEseramTask(quiet); }
+
+    // ESERAMair の中身を読んで、ESERAMair タブの一覧と PC フォルダタブの写しの数を新しくする。読めたら true
+    async Task<bool> RefreshEseramTask(bool quiet)
     {
         List<EseramFile> files = null; long total = 0, free = 0;
-        if (!await RunOp("ESERAMair の中身を読む", c => files = EseramContents.Read(c, out total, out free), quiet)) return;
+        if (!await RunOp("ESERAMair の中身を読む", c => files = EseramContents.Read(c, out total, out free), quiet)) return false;
         long used = total - free;
         long cached = files.Where(f => f.Cached).Sum(f => f.Size);
-        eseramSummary.Text = string.Format("使用 {0} / 全体 {1} (空き {2})    ファイル {3} 個、うち PC フォルダの保管 {4}",
-            Kb(used), Kb(total), Kb(free), files.Count, Kb(cached));
+        copies = files.Where(f => f.Cached).ToList();
+        eseramSummary.Text = string.Format("使用 {0} / 全体 {1} (空き {2})    ファイル {3} 個" + (copies.Count > 0 ? "、うち PC フォルダの写し {4} ({5} 個。PC フォルダタブで見られます)" : ""),
+            Kb(used), Kb(total), Kb(free), files.Count, Kb(cached), copies.Count);
+        cacheSummary.Text = copies.Count == 0 ? "ESERAMair に残している写し: なし"
+            : string.Format("ESERAMair に残している写し: {0} 個 ({1})", copies.Count, Kb(cached));
+        files = files.Where(f => !f.Cached).ToList();
         eseramBar.Maximum = 1000;
         eseramBar.Value = total > 0 ? (int)Math.Min(1000, used * 1000 / total) : 0;
         eseramList.BeginUpdate();
@@ -408,33 +433,33 @@ public class MainForm : Form
         }
         eseramList.EndUpdate();
         SetStatus("ESERAMair: 空き " + Kb(free));
+        return true;
     }
 
-    async void DeleteEseram(bool allCache)
+    // list の選んだファイル (all ならすべて) を ESERAMair から消す。消したら true
+    async Task<bool> DeleteEseram(ListView list, bool all)
     {
-        var files = allCache
-            ? eseramList.Items.Cast<ListViewItem>().Select(i => (EseramFile)i.Tag).Where(f => f.Cached).ToList()
-            : eseramList.SelectedItems.Cast<ListViewItem>().Select(i => (EseramFile)i.Tag).ToList();
+        var owner = list.FindForm();
+        var files = (all ? list.Items.Cast<ListViewItem>() : list.SelectedItems.Cast<ListViewItem>()).Select(i => (EseramFile)i.Tag).ToList();
         var sys = files.Where(f => f.System).ToList();
         files = files.Where(f => !f.System).ToList();
         if (files.Count == 0)
         {
-            MessageBox.Show(this, allCache ? "PC フォルダの保管はありません。" : sys.Count > 0 ? "ERA Launcher が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
-            return;
+            MessageBox.Show(owner, all ? "ESERAMair に残している写しはありません。" : sys.Count > 0 ? "ERA Launcher が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
+            return false;
         }
         var msg = new StringBuilder();
         msg.AppendLine("ESERAMair から次のファイルを消します。元には戻せません。").AppendLine();
         foreach (var f in files.Take(15)) msg.AppendLine("  " + f.Name + "  (" + Kb(f.Size) + ")");
         if (files.Count > 15) msg.AppendLine("  ほか " + (files.Count - 15) + " 個");
         var appIds = files.Where(f => f.AppId != null).Select(f => f.AppId).Distinct().ToList();
-        if (appIds.Count > 0) msg.AppendLine().AppendLine("※ アプリのファイルが入っています。消すと " + string.Join(", ", appIds) + " が起動できなくなります (ランチャータブの「最新版を書き込む」で戻せます)。");
+        if (appIds.Count > 0) msg.AppendLine().AppendLine("※ アプリのファイルが入っています。消すと " + string.Join(", ", appIds) + " が起動できなくなります (ランチャータブの「選んだアプリを更新」で戻せます)。");
         if (sys.Count > 0) msg.AppendLine().AppendLine("(ERA Launcher のファイル " + sys.Count + " 個は消しません)");
-        if (MessageBox.Show(this, msg.ToString(), AppName, MessageBoxButtons.OKCancel, appIds.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
-        if (await RunOp("ESERAMair のファイルを消す", c => EseramContents.Delete(c, files)))
-        {
-            Log("ESERAMair から " + files.Count + " 個のファイルを消しました: " + string.Join(", ", files.Select(f => f.Name)));
-            RefreshEseram(true);
-        }
+        if (MessageBox.Show(owner, msg.ToString(), AppName, MessageBoxButtons.OKCancel, appIds.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return false;
+        if (!await RunOp("ESERAMair のファイルを消す", c => EseramContents.Delete(c, files))) return false;
+        Log("ESERAMair から " + files.Count + " 個のファイルを消しました: " + string.Join(", ", files.Select(f => f.Name)));
+        RefreshEseram(true);
+        return true;
     }
 
     void StartShare(bool showError)
@@ -580,8 +605,8 @@ public class MainForm : Form
         freeLabel.Text = string.Format("空き {0}KB", free / 1024);
         ShowShelf(cat, missing);
         if (timeSet) Log("MSX の時計を " + DateTime.Now.ToString("HH:mm") + " に合わせました");
-        if (cat == null) SetStatus("ESERAMair につながりました。ランチャーがまだありません。「ランチャーを入れる…」から始めてください", true);
-        else if (!ours) SetStatus("AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。「ランチャーを入れる…」で戻せます", true);
+        if (cat == null) SetStatus("ESERAMair につながりました。ランチャーがまだありません。「MSX をセットアップ…」から始めてください", true);
+        else if (!ours) SetStatus("AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。「MSX をセットアップ…」で戻せます", true);
         else SetStatus(string.Format("ESERAMair につながりました。ランチャーに {0} 個のアプリがあります", cat.Apps.Count));
     }
 
@@ -596,7 +621,7 @@ public class MainForm : Form
             foreach (var a in cat.Apps)
             {
                 string ini = (a.Id == "FDDLINK" || a.Id == AppDef.PcFolderId) && IniFor(a.Id) == null ? "(ERA Launcher に内蔵)" : IniFor(a.Id) ?? "";
-                if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (最新版を書き込んでください)";
+                if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (「選んだアプリを更新」で書き込んでください)";
                 var it = new ListViewItem(new[] { a.Id == cat.Auto ? "★" : "", a.Id, a.Title, ini }) { Tag = a.Id };
                 if (missing != null && missing.Contains(a.Id)) it.ForeColor = Color.Firebrick;
                 shelfList.Items.Add(it);
@@ -642,6 +667,116 @@ public class MainForm : Form
         }
     }
 
+    // ---- タイトルを変える (半角の英数字・記号だけ。変えたら MSX のランチャーに読み直してもらう)
+    async void RenameSelected()
+    {
+        var ids = SelectedIds();
+        if (ids.Count != 1) { SetStatus("タイトルを変えるアプリを一覧で 1 つ選んでください"); return; }
+        string id = ids[0];
+        var app = shelf == null ? null : shelf.Find(id);
+        if (app == null) return;
+        string def = DefaultTitle(id);
+        string name, desc;
+        AppTitle.Split(app.Title, out name, out desc);
+        string title = AskTitle(id, name, desc, def);
+        if (title == null) return;
+        bool reset = title == "";
+        if (reset) title = def;
+        if (title == app.Title && !reset) return;
+        bool shown = false;
+        if (await RunOp("タイトルを変える", c => { new Shelf(c).SetTitle(id, title); try { shown = new LauncherLink(c).Reload(); } catch { } }))
+        {
+            if (reset) settings.Remove("title." + id); else settings["title." + id] = title;
+            Log(id + " のタイトルを「" + title + "」にしました" + (shown ? " (MSX のランチャーにも出しました)" : " (MSX では、次にランチャーを開いたときに出ます)"));
+            RefreshShelf(true);
+        }
+    }
+
+    // アプリ定義 (.ini) か内蔵のタイトル。わからなければ null
+    string DefaultTitle(string id)
+    {
+        if (id == AppDef.PcFolderId) return AppDef.PcFolder().Title;
+        string ini = IniFor(id);
+        if (ini == null) return null;
+        try
+        {
+            foreach (var l in File.ReadAllLines(ini, Encoding.UTF8))
+            {
+                string t = l.Trim();
+                if (t.StartsWith("title=", StringComparison.OrdinalIgnoreCase)) return t.Substring(6).Trim();
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    // タイトルを聞く。新しいタイトル / "" (元に戻す) / null (やめる)
+    string AskTitle(string id, string name, string desc, string def)
+    {
+        using (var f = new Form { Text = id + " のタイトル", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                                  StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Font = Font, Padding = new Padding(12), ShowInTaskbar = false })
+        {
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
+            flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(420, 0), Margin = new Padding(0, 0, 0, 10),
+                Text = "MSX のランチャーに出る名前と説明です。\nMSX で表示できる字 (英数字・記号・カナ・ひらがな・♠♥♣♦○●) が使えます。漢字は使えません。\n" +
+                       "カタカナは半角カナになり、濁点 (ﾞ ﾟ) も 1 文字に数えます。" });
+            Func<string, int, string, TextBox> field = (label, max, val) =>
+            {
+                var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
+                row.Controls.Add(new Label { Text = label, Width = 50, Margin = new Padding(0, 6, 4, 0) });
+                var tb = new TextBox { Width = 300, Font = new Font("MS Gothic", 11f),
+                                       Text = new string(MsxChars.Normalize(val).Where(ch => MsxChars.Has(ch) && ch != ',').ToArray()) };
+                var count = new Label { AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(4, 6, 0, 0) };
+                Action upd = () =>
+                {
+                    count.Text = tb.Text.Length + " / " + max + " 文字";
+                    count.ForeColor = tb.Text.Length > max || tb.Text.Any(ch => !MsxChars.Has(ch) || ch == ',') ? Color.Firebrick : Color.DimGray;
+                };
+                tb.TextChanged += (s, e) =>
+                {
+                    string n = MsxChars.Normalize(tb.Text);   // 全角カタカナ → 半角カナ などを打ったそばから直す
+                    if (n != tb.Text)
+                    {
+                        int pos = Math.Max(0, tb.SelectionStart + n.Length - tb.Text.Length);
+                        tb.Text = n;
+                        tb.SelectionStart = Math.Min(pos, n.Length);
+                    }
+                    upd();
+                };
+                upd();
+                row.Controls.Add(tb);
+                row.Controls.Add(count);
+                flow.Controls.Add(row);
+                return tb;
+            };
+            var nameBox = field("名前", AppTitle.NameMax, name);
+            var descBox = field("説明", AppTitle.DescMax, desc);
+            if (def != null)
+                flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = Color.DimGray, Margin = new Padding(0, 4, 0, 0),
+                    Text = "元のタイトル: " + def });
+            var buttons = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 12, 0, 0) };
+            var ok = new Button { Text = "OK", Width = 90, Height = 28, FlatStyle = FlatStyle.System };
+            var cancel = new Button { Text = "キャンセル", Width = 90, Height = 28, FlatStyle = FlatStyle.System, DialogResult = DialogResult.Cancel };
+            var revert = new Button { Text = "元に戻す", Width = 90, Height = 28, FlatStyle = FlatStyle.System, DialogResult = DialogResult.Retry, Enabled = def != null };
+            string result = null;
+            ok.Click += (s, e) =>
+            {
+                try { result = AppTitle.Make(nameBox.Text, descBox.Text); f.DialogResult = DialogResult.OK; }
+                catch (Exception ex) { MessageBox.Show(f, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+            };
+            buttons.Controls.Add(ok);
+            buttons.Controls.Add(cancel);
+            buttons.Controls.Add(revert);
+            flow.Controls.Add(buttons);
+            f.Controls.Add(flow);
+            f.AcceptButton = ok;
+            f.CancelButton = cancel;
+            var r = f.ShowDialog(this);
+            if (r == DialogResult.Retry) return "";
+            return r == DialogResult.OK ? result : null;
+        }
+    }
+
     // .ini のアプリ (と、builtin なら内蔵の FDD リンク) をランチャーに登録して書き込む
     async void AddApps(string[] inis, bool fddLink = false)
     {
@@ -649,6 +784,8 @@ public class MainForm : Form
         try
         {
             if (inis != null) foreach (var f in inis) apps.Add(AppDef.FromIni(f));
+            string t;
+            foreach (var a in apps) if (settings.TryGetValue("title." + a.Id, out t)) a.Title = t;   // PC で付けたタイトルを残す
             if (fddLink) apps.Add(AppDef.FddLink(Resource("FDDLINK.BIN")));
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
@@ -743,14 +880,14 @@ public class MainForm : Form
     async void Install()
     {
         if (MessageBox.Show(this,
-            "ESERAMair の AUTOEXEC.BAS をランチャーにします。\n\n" +
-            "  AUTOEXEC.BAS … 電源 ON で自動起動の確認をして、アプリかランチャーを開く\n" +
-            "  AIRDESK.BAS … ランチャーのメニュー\n" +
-            "  AIRDESK.CAT … ランチャーの中身 (もうあればそのまま)\n" +
-            "  FDD リンク … ESERAMair に入れます (PC から起動するので、ランチャーの一覧には出ません)\n" +
-            "  PCﾌｫﾙﾀﾞ … PC のフォルダを MSX から見る (AIRPC.BAS)\n\n" +
+            "MSX (ESERAMair) にランチャーを入れます。もう入っていれば、この ERA Launcher の版に新しくします。\n\n" +
+            "  AUTOEXEC.BAS … 電源 ON でランチャーを開く (自動起動するアプリがあればそれを開く)\n" +
+            "  AIRDESK.BAS / AIRDESK.BIN … ランチャーと PCﾌｫﾙﾀﾞ の画面\n" +
+            "  AIRDESK.CAT … ランチャーに登録したアプリ (もうあればそのまま)\n" +
+            "  FDD リンク … DSK を FDD に書くときに PC から起動する (ランチャーの一覧には出ません)\n\n" +
+            "登録したアプリのファイルはそのままです。\n" +
             "今の AUTOEXEC.BAS がほかのアプリのものなら、AUTOEXEC.BAK として残します。\n" +
-            "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\n入れますか？",
+            "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\nセットアップしますか？",
             AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
         string conflict = null;
         if (!await RunOp("確認", c => conflict = new Shelf(c).BackupConflict())) return;
@@ -765,7 +902,7 @@ public class MainForm : Form
         byte[] airdeskBin = Resource("AIRDESK.BIN");
         var fdd = AppDef.FddLink(Resource("FDDLINK.BIN"));
         string msg = null;
-        if (await RunOp("ランチャーを入れる", c =>
+        if (await RunOp("MSX をセットアップ", c =>
         {
             var sh = new Shelf(c);
             msg = sh.Install(airdesk, autoexec, force, airpc, airdeskBin);
@@ -778,136 +915,20 @@ public class MainForm : Form
         }
     }
 
-    // ---------------------------------------------------------------- FDD
-    FddLink NewLink(EseramClient c)
-    {
-        return new FddLink(c)
-        {
-            PollMs = 1000,
-            Log = Log,
-            Progress = SetProgress,
-            Confirm = () => BeginInvoke((Action)(() =>
-            {
-                SetStatus("MSX の画面で確認してください (RET で実行 / ESC で中止)", true);
-                Log("MSX の画面で確認してください (RET で実行 / ESC で中止)");
-                Activate();
-            })),
-        };
-    }
-
-    void WriteDskDialog()
-    {
-        using (var d = new OpenFileDialog { Title = "FDD に書き込む DSK イメージ", Filter = "DSK イメージ (*.dsk)|*.dsk|すべてのファイル|*.*" })
-        {
-            string dir;
-            if (settings.TryGetValue("dskDir", out dir) && Directory.Exists(dir)) d.InitialDirectory = dir;
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            WriteDsk(d.FileName);
-        }
-    }
-
-    async void WriteDsk(string path)
-    {
-        if (busy) return;
-        byte[] dsk;
-        try { dsk = File.ReadAllBytes(path); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
-        settings["dskDir"] = Path.GetDirectoryName(path);
-        if (MessageBox.Show(this, string.Format("{0} ({1}KB) を MSX の FDD に書き込みます。\nFDD の中身は消えます。\n\nよろしいですか？", Path.GetFileName(path), dsk.Length / 1024),
-            AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        Log(string.Format("{0}: {1} セクタ ({2}KB) を FDD に書き込みます", Path.GetFileName(path), dsk.Length / 512, dsk.Length / 1024));
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (await RunOp("FDD に書き込み", c => NewLink(c).Write(dsk)))
-        {
-            string s = string.Format("書き込みました ({0:0} 秒)", sw.Elapsed.TotalSeconds);
-            Log(s); SetStatus(s);
-        }
-    }
-
-    async void ReadDsk()
-    {
-        string path;
-        using (var d = new SaveFileDialog { Title = "吸い出した DSK イメージの保存先", Filter = "DSK イメージ (*.dsk)|*.dsk", FileName = "backup.dsk" })
-        {
-            string dir;
-            if (settings.TryGetValue("dskDir", out dir) && Directory.Exists(dir)) d.InitialDirectory = dir;
-            if (d.ShowDialog(this) != DialogResult.OK) return;
-            path = d.FileName;
-        }
-        settings["dskDir"] = Path.GetDirectoryName(path);
-        byte[] dsk = null;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (await RunOp("FDD から吸い出し", c => dsk = NewLink(c).Read()))
-        {
-            try { File.WriteAllBytes(path, dsk); }
-            catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
-            string s = string.Format("{0} に保存しました ({1} バイト、{2:0} 秒)", path, dsk.Length, sw.Elapsed.TotalSeconds);
-            Log(s); SetStatus("吸い出しました");
-        }
-    }
-
-    async void FormatFdd()
-    {
-        List<string> choices = null;
-        if (!await RunOp("フォーマットの種類を調べる", c => choices = NewLink(c).Choices())) return;
-        int choice = AskChoice(choices);
-        if (choice == 0) { SetStatus("フォーマットをやめました"); return; }
-        Log("FDD を " + (choices.FirstOrDefault(s => s.StartsWith(choice + " ")) ?? choice + " 番") + " でフォーマットします");
-        int[] info = null;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        if (await RunOp("フォーマット", c => info = NewLink(c).Format(choice)))
-        {
-            string s = info != null
-                ? string.Format("フォーマットしました: {0} セクタ ({1}KB、メディア ID {2:X2}h、{3:0} 秒)", info[0], info[0] / 2, info[1], sw.Elapsed.TotalSeconds)
-                : "フォーマットしました";
-            Log(s); SetStatus(s);
-        }
-    }
-
-    // フォーマットの種類を選ぶ小さな画面。0 = やめる
-    int AskChoice(List<string> choices)
-    {
-        if (choices.Count == 0) choices = new List<string> { "1 - (ディスク ROM の標準の形式)" };
-        int def = FddLink.PickDoubleSided(choices);
-        using (var f = new Form { Text = "FDD のフォーマット", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, Font = Font, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(12) })
-        {
-            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill };
-            flow.Controls.Add(new Label { Text = "フォーマットの種類 (MSX のディスク ROM の選択肢):", AutoSize = true, Margin = new Padding(0, 0, 0, 8) });
-            var radios = new List<KeyValuePair<RadioButton, int>>();
-            for (int i = 0; i < choices.Count; i++)
-            {
-                var m = System.Text.RegularExpressions.Regex.Match(choices[i], @"^(\d)");
-                int n = m.Success ? int.Parse(m.Groups[1].Value) : i + 1;
-                var rb = new RadioButton { Text = choices[i], AutoSize = true, Checked = n == def || (def == 0 && i == 0) };
-                radios.Add(new KeyValuePair<RadioButton, int>(rb, n));
-                flow.Controls.Add(rb);
-            }
-            flow.Controls.Add(new Label { Text = "FDD の中身はすべて消えます。MSX の画面で確認 (RET) してから始まります。", AutoSize = true, ForeColor = Color.Firebrick, Margin = new Padding(0, 10, 0, 10) });
-            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight };
-            var ok = new Button { Text = "フォーマット", DialogResult = DialogResult.OK, Width = 110 };
-            var cancel = new Button { Text = "やめる", DialogResult = DialogResult.Cancel, Width = 90 };
-            buttons.Controls.Add(ok); buttons.Controls.Add(cancel);
-            flow.Controls.Add(buttons);
-            f.Controls.Add(flow);
-            f.AcceptButton = ok; f.CancelButton = cancel;
-            if (f.ShowDialog(this) != DialogResult.OK) return 0;
-            var sel = radios.FirstOrDefault(r => r.Key.Checked);
-            return sel.Key == null ? 0 : sel.Value;
-        }
-    }
-
     // ---------------------------------------------------------------- その他
     void ShowHelp()
     {
         MessageBox.Show(this,
             AppName + " " + AppVersion + "\n\n" +
             "【ランチャー】\n" +
-            "1. 「ランチャーを入れる…」で ESERAMair の AUTOEXEC.BAS をランチャーにします (最初の 1 回だけ)\n" +
-            "2. アプリ定義 (.ini) をドラッグ＆ドロップしてランチャーに登録します。ビルドし直したらダブルクリックで最新版に\n" +
+            "1. 「MSX をセットアップ…」で ESERAMair にランチャーを入れます (はじめてのときと、ERA Launcher を新しくしたとき)\n" +
+            "2. アプリ定義 (.ini) をドラッグ＆ドロップしてランチャーに登録します。ビルドし直したら、ダブルクリックか「選んだアプリを更新」で MSX に書き直します。「タイトルを変える…」(F2) で MSX に出る名前を変えられます\n" +
             "3. MSX の電源を入れるとランチャーが開きます。自動起動するアプリと待ち時間も選べます\n" +
             "4. MSX がランチャーのメニュー画面にいれば、「▶ MSX で起動」で PC からアプリを起動できます\n\n" +
-            "【FDD】\n" +
-            "DSK イメージの書き込み・吸い出しと、FDD のフォーマットができます。MSX がランチャーのメニュー画面にいれば、PC から「FDD ﾘﾝｸ」を起動します。\n\n" +
+            "【PC フォルダ】\n" +
+            "PC のフォルダを共有すると、MSX のランチャーの「PCﾌｫﾙﾀﾞ」から BAS / BIN の起動、FDD へのコピー、DSK の FDD への書き込みができます。MSX に送ったファイルの写し (ESERAMair に残しているもの) もここで見たり消したりできます。\n\n" +
+            "【ESERAMair】\n" +
+            "ESERAMair の使用量と、ランチャー・アプリのファイルを用途ごとに見られます。アプリのファイルを消せます。\n\n" +
             "書き込むときは、MSX をランチャーのメニュー画面か BASIC の Ok で止めておいてください (ディスクを読んでいる最中に書き込むと ESERAMair が止まることがあります)。",
             AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -945,7 +966,7 @@ public class MainForm : Form
         catch { }
     }
 
-    // --snapshot <出力.png>: ランチャーを読んでから画面を PNG に描いて終了する (動作確認用)。--tab 1 で FDD タブ
+    // --snapshot <出力.png>: ランチャーを読んでから画面を PNG に描いて終了する (動作確認用)。--tab 1 で PC フォルダ、2 で ESERAMair
     public void Snapshot(string outPng, int tab)
     {
         Shown += async (s, e) =>
@@ -954,6 +975,13 @@ public class MainForm : Form
             {
                 tabs.SelectedIndex = tab;
                 for (int i = 0; i < 50 && (busy || shelf == null && status.Text.Length == 0); i++) await Task.Delay(100);
+                if (tab > 0)   // タブを選んだときの読み込みは、起動時の接続確認と重なると飛ばされるので読み直す
+                {
+                    for (int i = 0; i < 150 && busy; i++) await Task.Delay(100);
+                    RefreshEseram(true);
+                    await Task.Delay(100);
+                    for (int i = 0; i < 150 && busy; i++) await Task.Delay(100);
+                }
                 await Task.Delay(300);
                 using (var b = new Bitmap(Width, Height))
                 {

@@ -12,7 +12,7 @@
 ;        文字は MSX の文字 (CGTABL) を RAM に写し、01h-1Fh を罫線・アイコンに置き換えて使う。
 ;        紺 (4)・桃 (13)・黄 (11) はパレットを変え、終わるときに元に戻す。
 ;  PC (ERA Launcher) からの依頼 AIRDESK.REQ に答える (約 1.5 秒ごと):
-;     RUN <ID> -> OK / NOAPP、HOLD <秒> -> HOLD、QUIT -> MENU、TIME HH:MM:SS YY/MM/DD -> OK、ほか -> COMMAND
+;     RUN <ID> -> OK / NOAPP、HOLD <秒> -> HOLD、QUIT -> MENU、TIME HH:MM:SS YY/MM/DD -> OK、LOAD (AIRDESK.CAT を読み直す) -> OK、ほか -> COMMAND
 ;  時計は MSX2 の RTC (ポート B4h/B5h) を直接読み書きする。電池がない MSX では電源を入れるたびに消えるので、
 ;  年が 26-79 年でなければ「合っていない」として表示しない (PC が 2 分ごとに送り直す)。
 ;  コードはページ 2 (9000h-) にあるので、スロットを切り替える処理はページ 3 (C000h-) に写して動かし、
@@ -124,6 +124,7 @@ main:   ld (spsave),sp
         xor a
         ld (r_code),a
         ld (launch),a
+        ld (reload),a
         ld (ir),a
         ld (wdirty),a
         ld (cur),a
@@ -165,6 +166,9 @@ main:   ld (spsave),sp
 loop:   ei
         halt
         call req_due
+        ld a,(reload)
+        or a
+        call nz,cat_reload
         ld a,(launch)
         or a
         jp nz,go_app
@@ -1566,7 +1570,14 @@ req_poll:
         ld de,s_q_run
         call aq_match
         jr z,.run
+        ld de,s_q_load
+        call aq_match
+        jr z,.load
         ld hl,s_a_cmd
+        jp aq_answer
+.load:  ld a,1                  ; 一覧に戻ったとき (PCﾌｫﾙﾀﾞ の中ならランチャーに戻ったとき) に読み直す
+        ld (reload),a
+        ld hl,s_a_ok
         jp aq_answer
 .quit:  ld a,(infil)
         or a
@@ -1672,6 +1683,23 @@ atoi:   ld de,0
         jr .d
 
 ; ---------------------------------------------------------------- AIRDESK.CAT
+; PC が書き直した AIRDESK.CAT を読み直して描き直す (LOAD の依頼。タイトルを変えたときなど)
+;  A キーなどで変えてまだ保存していない分は捨てる (PC の内容を正とする)
+cat_reload:
+        xor a
+        ld (reload),a
+        ld (wdirty),a
+        call cat_load
+        ld a,(napps)
+        ld b,a
+        ld a,(cur)
+        cp b
+        jr c,.c
+        xor a
+        ld (cur),a
+        ld (top),a
+.c:     jp draw_all
+
 ; 読む -> Cy = ない
 cat_load:
         xor a
@@ -2891,6 +2919,7 @@ s_q_hold: db "HOLD", 0
 s_q_quit: db "QUIT", 0
 s_q_time: db "TIME", 0
 s_q_run: db "RUN", 0
+s_q_load: db "LOAD", 0
 s_a_ok: db "OK", 0
 s_a_hold: db "HOLD", 0
 s_a_menu: db "MENU", 0
@@ -2899,6 +2928,7 @@ s_a_cmd: db "COMMAND", 0
 
 ; 初期値のある変数
 launch: db 0
+reload: db 0
 ir:     db 0
 wdirty: db 0
 digit:  db 0
