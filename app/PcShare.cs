@@ -193,7 +193,7 @@ public class PcShare
             case 'K': return "FDD に書き込む";
         }
         if (e.Size > maxFile) return "大きすぎて送れません";
-        if (e.Kind == 'R') return e.Size <= 65536 ? "SCC で起動 / FDD にコピー" : "FDD にコピー (SCC には大きすぎ)";
+        if (e.Kind == 'R') return "FDD にコピー";   // SCC カートリッジでの起動 (RomBoot) は MSX のメニューから外した
         return e.Kind == 'B' || e.Kind == 'N' ? "起動 / FDD にコピー" : "FDD にコピー";
     }
 

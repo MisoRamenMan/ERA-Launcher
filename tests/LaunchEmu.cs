@@ -241,6 +241,16 @@ public static class LaunchEmu
         Key(13);
         Run(150);
         Check(exited && Mem(0x9002) == 3 && Str(0x9003) == "FDD" && Str(0x900C) == "DISK1.DSK", "FDD に書く");
+        // ROM はコピーだけ (SCC カートリッジでの起動はメニューに出さない)
+        BootFiler(true);
+        Run(150);
+        for (int i = 0; i < 5; i++) Stick(5);
+        Key(13);
+        Run(5);
+        Check(Rows().Any(r => r.Contains("FDD ﾆ ｺﾋﾟｰ ｽﾙ")) && !Rows().Any(r => r.Contains("SCC ﾃﾞ")) && !Rows().Any(r => r.Contains("ｷﾄﾞｳ ｽﾙ")), "ROM の操作は FDD にコピーだけ");
+        Key(13);
+        Run(150);
+        Check(exited && Str(0x9003) == "COPY" && Str(0x900C) == "GAME.ROM", "ROM を FDD にコピー");
         // そのほかのファイルはコピーだけ。2 ページ目の番号は 16 から
         BootFiler(true);
         Run(150);

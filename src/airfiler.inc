@@ -276,10 +276,7 @@ menu:   call fs_curtype
         jr z,.t
         cp 'N'
         jr z,.t
-        ld hl,mt_rom
-        cp 'R'
-        jr z,.t
-        ld hl,mt_dsk
+        ld hl,mt_dsk            ; ROM はそのほかと同じ (FDD にコピーだけ。SCC カートリッジで起動するのはやめた)
         cp 'K'
         jr z,.t
         ld hl,mt_oth
@@ -1113,8 +1110,6 @@ fs_list:
 ; ---------------------------------------------------------------- データ
 mt_bin: db 3
         dw s_m_run, s_c_run, s_m_copy, s_c_copy, s_m_quit, 0
-mt_rom: db 3
-        dw s_m_scc, s_c_run, s_m_copy, s_c_copy, s_m_quit, 0
 mt_dsk: db 2
         dw s_m_fdd, s_c_fdd, s_m_quit, 0
 mt_oth: db 2
@@ -1152,7 +1147,6 @@ s_e_none: db "PC ﾉ ERA Launcher ｶﾞ ｺﾀｴﾏｾﾝ", 0
 s_e_none2: db "PC ﾉ ERA Launcher ｶﾞ ｺﾀｴﾏｾﾝ (RET:ﾓｳｲﾁﾄﾞ)", 0
 s_e_req: db "AIRFS.REQ ｦ ｶｹﾏｾﾝ", 0
 s_m_run: db "ｷﾄﾞｳ ｽﾙ", 0
-s_m_scc: db "SCC ﾃﾞ ｷﾄﾞｳ ｽﾙ", 0
 s_m_copy: db "FDD ﾆ ｺﾋﾟｰ ｽﾙ", 0
 s_m_fdd: db "FDD ﾆ ｶｷｺﾑ (ﾃﾞｨｽｸ ｲﾒｰｼﾞ)", 0
 s_m_quit: db "ﾔﾒﾙ", 0
