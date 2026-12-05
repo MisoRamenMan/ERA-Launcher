@@ -20,7 +20,7 @@ DSK イメージと FDD の読み書き・フォーマットは DiskPort に任�
 
 PC からの起動は、MSX がランチャーのメニュー画面にいるときに使えます（ランチャーが約 1.5 秒ごとに `AIRDESK.REQ` を見ています）。FDD リンクや、PC から終わらせられるアプリ（下の「アプリ側の対応」）が動いているときは、終わらせてから起動します。「■ アプリを終わらせる」でも終わらせられます。対応していないアプリが動いているときは、MSX で ESC などを押してランチャーに戻してください。
 
-ランチャーの BASIC と FDDLINK.BIN は ERALauncher.exe に入っているので、exe だけでもランチャーと FDD リンクを入れられます。設定（ESERAMair のアドレスなど）は `%APPDATA%\ERA Launcher\settings.txt` に保存します。
+ランチャーの BASIC と FDDLINK.BIN は ERALauncher.exe に入っているので、exe だけでもランチャーと FDD リンクを入れられます。設定（ESERAMair のアドレスなど）は `%APPDATA%\ERALauncher\settings.txt` に保存します。
 
 ## 使い方（PC 側のコマンド、このフォルダで）
 
@@ -90,16 +90,17 @@ ESERAMair の空きに 720KB を丸ごと置かなくて済むよう、`DCPY.DAT
 
 ERALauncher.exe の「PC フォルダ」タブでフォルダを選び、「▶ 共有を始める」を押すと、MSX のランチャーの「PCﾌｫﾙﾀﾞ」からそのフォルダを見られます（NAS のような使い方）。共有している間は ERALauncher.exe を開いておいてください。次に ERALauncher.exe を開いたときも、自動で共有を始めます。
 
-- MSX 側（`AIRPC.BAS`）は「ランチャーを入れる…」で一緒に入ります。入れ直さずに足すときは「MSX 側を準備（ランチャーに入れる）」を押します。
-- ファイルで RET を押すと、何をするかを聞くメニューが出ます（SOFARUN のように）。BAS / BIN は「ｷﾄﾞｳ ｽﾙ」「FDD ﾆ ｺﾋﾟｰ ｽﾙ」、DSK は「FDD ﾆ ｶｷｺﾑ (ﾃﾞｨｽｸ ｲﾒｰｼﾞ)」、ROM は「SCC ﾃﾞ ｷﾄﾞｳ ｽﾙ」「FDD ﾆ ｺﾋﾟｰ ｽﾙ」、そのほかは「FDD ﾆ ｺﾋﾟｰ ｽﾙ」。ESC / BS で取り消し。
+- MSX 側（PCﾌｫﾙﾀﾞ の画面は `AIRDESK.BIN`、入口は `AIRPC.BAS`）は「MSX をセットアップ…」で一緒に入ります。
+- ファイルで RET を押すと、何をするかを聞くメニューが出ます（SOFARUN のように）。BAS / BIN は「ｷﾄﾞｳ ｽﾙ」「FDD ﾆ ｺﾋﾟｰ ｽﾙ」、DSK は「FDD ﾆ ｶｷｺﾑ (ﾃﾞｨｽｸ ｲﾒｰｼﾞ)」、ROM とそのほかは「FDD ﾆ ｺﾋﾟｰ ｽﾙ」。ESC / BS で取り消し。
+- MSX に送ったファイルの写し（ESERAMair に残しているもの）は、「PC フォルダ」タブの「写しを見る・消す…」で見られます。
 - **BAS / BIN**: 選んだときだけ ESERAMair に送って起動します。送っている間、MSX はディスクに触らずに待ちます（読み込みと重なると ESERAMair が止まることがあるため）。
   - 一度送ったファイルは ESERAMair に残し（キャッシュ）、PC のファイルが変わっていなければ送らずにすぐ起動します。空きが足りなくなったら、使っていない順にキャッシュのファイルだけを消します（キャッシュの一覧は `AIRFS.CAC`。ほかのファイルは消しません）。
   - 名前は、MSX の 8.3 で使えてほかのファイルとぶつからなければ元のまま（BASIC のゲームが同じフォルダのファイルを読むことがあるため）、だめなら `AFxxxxxx.拡張子` にします。
   - BIN は BLOAD 形式のヘッダを見て、メモリの上限を下げてから `BLOAD"…",R` します。&H8800 より下に読み込むものと、電源 ON のときのメモリの上限を超えるものは断ります。終わって BASIC に戻ると、ファイラーに戻ります。
 - **DSK**: FDD リンクを起動して FDD に書き込みます（MSX の画面で RET を押して確かめてから始まります）。書き終わるとファイラーに戻ります。
-- **DSK の起動**: 対応しません (FDD への書き込みはできます)。DSK は Nextor のディスクエミュレーション (SOFARUN と同じ仕組み) で試しましたが、ESERAMair は新しいファイルを空いている隙間から詰めて書くため、DSK がひと続きに置かれず起動できませんでした。HB-F1XV (RAM 64KB) では Nextor が DOS1 モードになるので、DSK のマウントも使えません。ROM は ESERAMair だけでは SRAM を入れ替える必要があるので、SCC カートリッジを使います (下)。試したときの道具は `tests\nxtest.asm` (マウントの確認) と `tests\airboot.asm` (ディスクエミュレーションで起動)。
-- **ROM（SCC カートリッジで起動・実験）**: 「SCC ﾃﾞ ｷﾄﾞｳ ｽﾙ」で、ROM をスナッチャー / SD スナッチャーの SCC カートリッジ（SCC-I、RAM 64KB）に読み込んで起動します（`SCCROM.BIN`）。ESERAMair の ROM モードは DIP スイッチでしか切り替えられないので、その代わりです。
-  - 起動できるのは AB ヘッダがあり 64KB 以下の ROM: 16KB / 32KB の普通の ROM と、コナミ SCC 方式の MegaROM。8000h から起動する 16KB の ROM は 8000h に置きます。ほかの方式の MegaROM や 64KB を超える ROM は PC が断ります（MEGARAM などを使ってください）。
+- **DSK の起動**: 対応しません (FDD への書き込みはできます)。DSK は Nextor のディスクエミュレーション (SOFARUN と同じ仕組み) で試しましたが、ESERAMair は新しいファイルを空いている隙間から詰めて書くため、DSK がひと続きに置かれず起動できませんでした。HB-F1XV (RAM 64KB) では Nextor が DOS1 モードになるので、DSK のマウントも使えません。試したときの道具は `tests\nxtest.asm` (マウントの確認) と `tests\airboot.asm` (ディスクエミュレーションで起動)。
+- **ROM の起動**: 対応しません (FDD へのコピーはできます)。ESERAMair の ROM モードは DIP スイッチでしか切り替えられないため、スナッチャー / SD スナッチャーの SCC カートリッジ（SCC-I、RAM 64KB）に読み込んで起動する方法（`SCCROM.BIN`）を実験しました。実機で起動はできましたが、使い勝手がよくないのでメニューからは外しています（プログラムは残しています）。
+  - 実験で起動できたのは AB ヘッダがあり 64KB 以下の ROM: 16KB / 32KB の普通の ROM と、コナミ SCC 方式の MegaROM。8000h から起動する 16KB の ROM は 8000h に置きます。ほかの方式の MegaROM や 64KB を超える ROM は PC が断ります（MEGARAM などを使ってください）。
   - `SCCROM.BIN` は SCC カートリッジのスロットを探し（ROM のあるスロット・本体 RAM には触らない）、ROM を 8KB ずつ書き込みます。RET でソフトリセットしてカートリッジとして起動、ESC で取り消してファイラーに戻ります。
   - **SCC カートリッジの RAM は電源を短く切っても残ります**。ROM が残っていると、電源を入れ直してもリセットしても同じ ROM が起動します。戻すには電源を切って 1〜2 分待つか、電源を切って SCC カートリッジを抜きます（抜き差しは必ず電源を切って）。
   - 確かめ用: `tests\sccram.asm`（SCC カートリッジの RAM 確認。HB-F1XV + スナッチャー SCC でブロック 0-7 = 64KB）、`tests\sct16.asm` / `tests\sct64.asm`（テスト用 ROM。16KB と 64KB SCC MegaROM。8 バンクの切り替えと SCC の音を確認。ESC で SCC の RAM の ROM を消して ERA Launcher に戻る）。実機で両方とも起動を確認済み。
@@ -117,13 +118,13 @@ MSX と PC は ESERAMair のファイルでやりとりします。
 
 - `AIRFS.REQ`（MSX → PC）: `AIRFS <番号> LIST <ページ|-1>` / `OPEN <一覧の番号>`（フォルダに入る） / `RUN <番号>` / `COPY <番号>`（FDD にコピー） / `FDD <番号>`（DSK を FDD に書く） / `UP`
 - `AIRFS.STS`（PC → MSX）: `AIRFS <番号> LIST`（`AIRFS.LST` を書いた） / `WAIT <秒>`（その秒数ディスクに触らずに待つ。そのあとまた返事を読む） / `RUN`（`AIRRUN.BAS` を実行） / `FDD`（`AIRRUN.BAS` で FDD リンクを起動。書き終わると PC が FDD リンクを終わらせ、ファイラーに戻る） / `ERR <メッセージ>`
-- `AIRFS.LST`: 1 行目 `AIRFS1`、2 行目 今のフォルダ、3 行目 `ページ,ページ数,項目数`、4 行目から `<種類><名前>`（種類: `U` 上へ、`D` フォルダ、`B` BAS、`N` BIN、`K` DSK、`R` ROM、`-` そのほか。1 ページ 18 項目）
+- `AIRFS.LST`: 1 行目 `AIRFS1`、2 行目 今のフォルダ、3 行目 `ページ,ページ数,項目数`、4 行目から `<種類><名前>`（種類: `U` 上へ、`D` フォルダ、`B` BAS、`N` BIN、`K` DSK、`R` ROM、`-` そのほか。1 ページ 16 項目）
 
 ## アプリの登録（apps\*.ini）
 
 ```ini
 id=AIRFRAME                  ; 半角英数字 8 文字まで。起動ファイルは AIRFRAME.APP になる
-title=AirFrame  ｲﾗｽﾄ ﾋﾞｭｰﾜ   ; 半角英数・半角カナ。31 文字まで表示
+title=AirFrame  ｲﾗｽﾄ ﾋﾞｭｰﾜ   ; 半角英数・半角カナ。空白 2 つの前が名前 (24 文字)、後ろが説明 (34 文字)
 dir=..\..\msx-airframe       ; この .ini から見たアプリのフォルダ
 files=build\AIRFRAME.BIN     ; ESERAMair に書き込むファイル (カンマ区切り)
 boot=CLEAR 200,&HA000:BLOAD"AIRFRAME.BIN":DEFUSR=&HA000:A=USR(0)
@@ -162,8 +163,8 @@ ERALauncher.exe の「■ アプリを終わらせる」と、「▶ MSX で起�
 
 ## 注意
 
-AirDeck のアプリの「MSX側を準備…」など、ほかのアプリのセットアップは今も `AUTOEXEC.BAS` を書き換えます。
-`.\airdesk.ps1 list` で書き換えに気づけるので、`install` し直してください。
+MSX AirDeck (v1.2 以降) と MSX AirFrame (v1.3.0 以降) の「MSX側を準備…」は、ESERAMair に `AIRDESK.CAT` があればランチャーに自分を登録し、`AUTOEXEC.BAS` は書き換えません。
+それより前の版や、ほかのアプリのセットアップは `AUTOEXEC.BAS` を書き換えることがあります。ERALauncher.exe（または `.\airdesk.ps1 list`）で書き換えに気づけるので、「MSX をセットアップ…」（`install`）し直してください。
 
 ## テスト
 
