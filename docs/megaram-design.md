@@ -100,6 +100,41 @@ SD Mapper/Megaram 512KB をスロット 2 (スイッチは両方右)、ESERAMair
 
 このため、この組み合わせでの MEGARAM 起動はここで止める。
 
+### SD Mapper の資料 (https://github.com/fbelavenuto/msxsdmapper の README、2026-12-06 に読んだ)
+
+- スイッチは 2 つ: 1 つは「Mapper / Megaram の切り替え」、もう 1 つは「Mapper/Megaram の機能を切る」。
+  **SD (Nextor) を切るスイッチではない** (README にはどちらの位置がどちらかは書いていない)。
+- Mapper/Megaram を有効にすると、カートリッジの中のスロット拡張が有効になる (スロット 2 が拡張スロットに見えるのはこのため)。
+  切ると拡張も消え、SD だけのカートリッジになる。
+- ROM の中身は Nextor 2.1.2 のカーネル + SD カード用のドライバ。Nextor の ROM は ASCII16 の MegaROM、SPI は 4000h-48FFh。
+  つまり **ESERAMair とあわせて Nextor のカーネルが 2 つ** 動いている。
+- 128KB 以上のマッパーがあると Nextor は MSX-DOS2 の動き方になる (64KB だと DOS1)。
+- フラッシュはポート 5Fh で書き換えられ、MSX 上の sdmupd.com で更新できる。このリポジトリは開発終了で、後継は msxsdmapperv2。
+- ドライバがデバイス単位かドライブ単位か、起動キー、Megaram のバンクレジスタは README に書いていない。
+
+### ファームウェアと Nextor の版 (2026-12-06 に調べた)
+
+- **後継 v2 のファームウェアは使えない。** v2 の README に、古い SD Mapper V1 (とその互換品) に新しい ROM を書くと、
+  ハードウェアが違うので壊れる、とはっきり書いてある。
+- v1 のリポジトリの最新は **ドライバ 1.0.7 + Nextor 2.1.2** (Nextor/VERSION、driver/VERSION.INC)。
+  このカートリッジの起動画面はドライバ **1.0.4** なので、それより古い版 (2014 年ごろの Nextor 2.0.x の可能性) が入っている。
+- Nextor の更新履歴に、今回の組み合わせに当てはまる修正がある:
+  - 2.1.0 beta 2: 「Nextor のカーネルが 2 つ以上あると、拡張 BIOS のフックが呼ばれたとたんに落ちる」を修正。
+  - 2.1.1: 「Nextor のカーネル 2 つ + RAM マッパーがあり、スロット/サブスロットがある組み合わせのとき、
+    EXTBIO の処理のスロット管理の誤りで COMMAND2.COM が落ちる (#103)」を修正。
+- 実機のメモリの写しでは、拡張 BIOS のフック (FFCAh) は `F7 01 4B 40` (スロット 1 = ESERAMair の Nextor)。
+  ここから SD Mapper 側の Nextor にもつながっているはず。古いカーネルが混ざると上の不具合に当たる可能性がある
+  (日本語の MSX2+ では画面まわりの処理が拡張 BIOS を呼ぶことがあるので、CLS で落ちることとも合う。これは推測)。
+- v1 の更新ツールは SDMUPD.COM (`sdmupd DRIVER.ROM`、128KB のファイルだけ、フラッシュ全体を消して書く)。
+  失敗したときに戻す方法は書いていない。互換品で使えるかは、フラッシュの品番が対応表にあるかによる。
+- ESERAMair に入っている Nextor の版は README に書いていない。以前の調査 (SD Mapper なし) では 2.1.3 だった。
+- **起動画面の録画 (2026-12-06 16:06)**: SD Mapper の画面は「Nextor Driver Version 1.0.4、Copyright (c) 2014、Assembled by Fractal、
+  Mapper enabled、Slot 1: SDV2 - (2) Toshiba、Slot 2: Empty」。続く BASIC の画面は「**Nextor BASIC version 2.10**」、
+  起動時の画面には「Main RAM:576Kbytes」(512KB + 本体 64KB)。ESERAMair の Nextor は 2.1.3 なので、2.10 と出ているのは
+  SD Mapper 側のカーネルと考えられる。**2.1.0 は、カーネル 2 つ + マッパーの不具合 (#103) を直した 2.1.1 より前。**
+
+再開するときに試す順: (1) 「1」キーで DOS1 の動き方にして試験用の AUTOEXEC.BAS、(2) A キーでスロット 2 の Nextor を止める、(3) SD カードを抜く。
+
 ## 参考
 
 - ESERAMair: https://github.com/t-bucchi/ESERAMair
