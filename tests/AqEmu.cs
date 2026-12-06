@@ -1,14 +1,12 @@
-// FDDLINK.BIN を Z80 エミュレータで動かし、PC 側の役もこのプログラムがやって確かめる。
-//  usage: FddEmu.exe <FDDLINK.BIN>
-//  BIOS (CHPUT / CHSNS / CHGET / KILBUF / RDSLT / CALSLT)、BDOS (FCB のファイル、絶対セクタ、Nextor の _GDLI / _GDRVR / _FORMAT) をまねる。
-//  ディスク ROM の CHOICE (4019h) / DSKFMT (401Ch) は CALSLT で呼ばれたときにまねる。
-//  ESERAMair = A: (Nextor のドライバ)、内蔵 FDD = B: (MSX-DOS のドライバ、スロット 3-2)。
+// src\airdeskq.inc (AirDeck / AirFrame が使う、PC から終わらせる依頼に答える部品) を tests\aqtest.asm で動かし、PC 側の役もこのプログラムがやって確かめる。
+//  usage: AqEmu.exe <AQTEST.BIN>
+//  元は FDD リンクのテスト (FddEmu.cs) だった。FDD リンクをやめたので airdeskq.inc のテストだけ残した (BIOS / BDOS のまねはそのまま)。
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
-public static class FddEmu
+public static class AqEmu
 {
     static Z80 cpu;
     static byte[] bin;
@@ -253,68 +251,6 @@ public static class FddEmu
         cpu.PC = ret;
     }
 
-    static string Sts() { byte[] b; return files.TryGetValue("DCPY.STS", out b) ? Encoding.ASCII.GetString(b) : null; }
-    // PC の役: FORMAT n を送る。確認には key で答える
-    static string FormatReq(int n, byte key)
-    {
-        seq++;
-        Req("FDDLINK " + seq + " FORMAT " + n);
-        Run(70);
-        if (Sts() == "FDDLINK " + seq + " BUSY CONFIRM\r\n")
-        {
-            keys.Enqueue(key);
-            Run(70);
-        }
-        return Sts();
-    }
-
-    static string Screen() { return sjis.GetString(console.ToArray()); }
-    static void Req(string s) { files["DCPY.REQ"] = Encoding.ASCII.GetBytes(s + "\r\n"); }
-
-    static byte[] MakeDisk(int total, byte media, int seed)
-    {
-        var d = new byte[total * 512];
-        new Random(seed).NextBytes(d);
-        d[0x13] = (byte)total; d[0x14] = (byte)(total >> 8); d[0x15] = media;
-        return d;
-    }
-
-    // PC の役: DSK を 288 セクタずつ送って書き込ませる。最初の確認には key で答える
-    static int seq = 10;
-    static string WriteDsk(byte[] dsk, byte key, bool sendData = true)
-    {
-        int total = dsk.Length / 512;
-        for (int k = 0, first = 0; first < total; k++, first += 288)
-        {
-            int count = Math.Min(288, total - first);
-            if (sendData) files["DCPY.DAT"] = dsk.Skip(first * 512).Take(count * 512).ToArray();
-            seq++;
-            Req(string.Format("FDDLINK {0} WRITE {1} {2} {3} {4}", seq, k, first, count, total));
-            Run(70);
-            if (first == 0 && Sts() == "FDDLINK " + seq + " BUSY CONFIRM\r\n")
-            {
-                keys.Enqueue(key);
-                Run(70);
-            }
-            if (Sts() != "FDDLINK " + seq + " DONE\r\n") return Sts();
-        }
-        return Sts();
-    }
-
-    static byte[] ReadDsk(int total)
-    {
-        var all = new List<byte>();
-        for (int k = 0, first = 0; first < total; k++, first += 288)
-        {
-            int count = Math.Min(288, total - first);
-            seq++;
-            Req(string.Format("FDDLINK {0} READ {1} {2} {3}", seq, k, first, count));
-            Run(70);
-            if (Sts() != "FDDLINK " + seq + " DONE\r\n") throw new Exception("READ に失敗: " + Sts());
-            all.AddRange(files["DCPY.DAT"]);
-        }
-        return all.ToArray();
-    }
 
     // src\airdeskq.inc (PC から終わらせる依頼に答える部品) を tests\aqtest.asm で確かめる
     static int AqTest()
@@ -354,148 +290,6 @@ public static class FddEmu
     public static int Main(string[] args)
     {
         bin = System.IO.File.ReadAllBytes(args[0]);
-        if (args.Length > 1 && args[1] == "aq") return AqTest();
-
-        Console.WriteLine("--- 起動");
-        Boot();
-        floppy = MakeDisk(1440, 0xF9, 1);
-        Req("FDDLINK 5 INFO");                  // 起動前から残っている依頼
-        Run(150);
-        Check(Screen().Contains("FDD: B:") && Screen().Contains("ESERAMair: A:"), "FDD = B:、ESERAMair = A: と表示");
-        Check(Sts() == "FDDLINK 5 READY\r\n", "起動前の依頼は実行せず、起動したことを知らせる: " + Sts());
-        Check((cpu.Mem[0xF323] | cpu.Mem[0xF324] << 8) != 0xF100, "ディスクエラーの処理を差し替える");
-
-        Console.WriteLine("--- INFO");
-        seq = 6; Req("FDDLINK 6 INFO"); Run(70);
-        Check(Sts() == "FDDLINK 6 INFO 1440 249\r\n", "総セクタ数とメディア ID: " + Sts());
-
-        Console.WriteLine("--- WRITE (720KB)");
-        var dsk = MakeDisk(1440, 0xF9, 2);
-        string r = WriteDsk(dsk, 13);
-        Check(r != null && r.EndsWith(" DONE\r\n"), "最後まで書いた: " + r);
-        Check(floppy.SequenceEqual(dsk), "FDD の中身が DSK と同じ");
-        Check(Screen().Contains("ｶｷｺﾐﾏｽ") && Screen().Contains("ｵﾜﾘﾏｼﾀ"), "確認とおわりの表示");
-
-        Console.WriteLine("--- READ (720KB)");
-        floppy = MakeDisk(1440, 0xF9, 3);
-        var got = ReadDsk(1440);
-        Check(got.SequenceEqual(floppy), "吸い出した DSK が FDD と同じ");
-
-        Console.WriteLine("--- READ (360KB の FDD)");
-        floppy = MakeDisk(720, 0xF8, 4);
-        seq++; Req("FDDLINK " + seq + " INFO"); Run(70);
-        Check(Sts() == "FDDLINK " + seq + " INFO 720 248\r\n", "1DD の INFO: " + Sts());
-        Check(ReadDsk(720).SequenceEqual(floppy), "1DD を吸い出せる");
-
-        Console.WriteLine("--- 確認で ESC");
-        floppy = MakeDisk(1440, 0xF9, 5);
-        var before = (byte[])floppy.Clone();
-        r = WriteDsk(MakeDisk(1440, 0xF9, 6), 27);
-        Check(r == "FDDLINK " + seq + " ABORT\r\n", "中止を返す: " + r);
-        Check(floppy.SequenceEqual(before), "FDD は書き換えない");
-
-        Console.WriteLine("--- フォーマットが違う");
-        floppy = MakeDisk(720, 0xF8, 7);
-        before = (byte[])floppy.Clone();
-        r = WriteDsk(MakeDisk(1440, 0xF9, 8), 13);
-        Check(r == "FDDLINK " + seq + " ERR FORMAT 720\r\n", "FORMAT エラー: " + r);
-        Check(floppy.SequenceEqual(before), "FDD は書き換えない");
-
-        Console.WriteLine("--- ディスクなし");
-        floppy = null;
-        seq++; Req("FDDLINK " + seq + " INFO"); Run(70);
-        Check(Sts() != null && Sts().StartsWith("FDDLINK " + seq + " ERR READ 0 "), "読めないとき: " + Sts());
-
-        Console.WriteLine("--- 書き込みエラー");
-        floppy = MakeDisk(1440, 0xF9, 9);
-        badSector = 300;
-        r = WriteDsk(MakeDisk(1440, 0xF9, 10), 13);
-        Check(r == "FDDLINK " + seq + " ERR WRITE 288 2\r\n", "どこで失敗したか返す: " + r);
-        badSector = -1;
-
-        Console.WriteLine("--- DCPY.DAT がない");
-        files.Remove("DCPY.DAT");
-        seq++; Req("FDDLINK " + seq + " WRITE 1 288 288 1440"); Run(70);
-        Check(Sts() == "FDDLINK " + seq + " ERR NODATA\r\n", "NODATA: " + Sts());
-
-        Console.WriteLine("--- FORMAT: 選択肢 (Nextor の _FORMAT)");
-        floppy = MakeDisk(720, 0xF8, 11);
-        r = FormatReq(0, 0);
-        Check(r == "FDDLINK " + seq + " CHOICES 1 - 1 side|2 - 2 sides|\r\n", "選択肢を返す: " + r);
-
-        Console.WriteLine("--- FORMAT 2 (Nextor の _FORMAT)");
-        formatPath = null;
-        r = FormatReq(2, 13);
-        Check(r == "FDDLINK " + seq + " DONE\r\n", "フォーマットした: " + r);
-        Check(formatPath == "NEXTOR", "_FORMAT を使う: " + formatPath);
-        Check(Screen().Contains("ﾌｫｰﾏｯﾄ ｼﾏｽ"), "MSX で確認する");
-        seq++; Req("FDDLINK " + seq + " INFO"); Run(70);
-        Check(Sts() == "FDDLINK " + seq + " INFO 1440 249\r\n", "2DD になった: " + Sts());
-
-        Console.WriteLine("--- FORMAT で ESC");
-        before = (byte[])floppy.Clone();
-        formatPath = null;
-        r = FormatReq(1, 27);
-        Check(r == "FDDLINK " + seq + " ABORT\r\n", "中止を返す: " + r);
-        Check(formatPath == null && floppy.SequenceEqual(before), "フォーマットしない");
-
-        Console.WriteLine("--- FORMAT: 書き込み禁止 (Nextor)");
-        writeProtect = true;
-        r = FormatReq(2, 13);
-        Check(r == "FDDLINK " + seq + " ERR FMTFAIL 248\r\n", "FMTFAIL: " + r);
-        writeProtect = false;
-
-        Console.WriteLine("--- FORMAT: _FORMAT で選択肢が取れない構成 (ディスク ROM)");
-        noNextorFormat = true;
-        r = FormatReq(0, 0);
-        Check(r == "FDDLINK " + seq + " CHOICES 1 - 1 side|2 - 2 sides|\r\n", "ディスク ROM から選択肢: " + r);
-        formatPath = null;
-        r = FormatReq(1, 13);
-        Check(r == "FDDLINK " + seq + " DONE\r\n" && formatPath == "DSKFMT", "DSKFMT でフォーマット: " + r + " " + formatPath);
-        Check(floppy.Length == 720 * 512 && floppy[0x15] == 0xF8, "1DD になった");
-        writeProtect = true;
-        r = FormatReq(2, 13);
-        Check(r == "FDDLINK " + seq + " ERR FMTFAIL 0\r\n", "書き込み禁止: " + r);
-        writeProtect = false;
-        noNextorFormat = false;
-
-        Console.WriteLine("--- FORMAT: 選択の番号がおかしい");
-        r = FormatReq(10, 13);
-        Check(r == "FDDLINK " + seq + " ERR CHOICE\r\n", "CHOICE: " + r);
-
-        Console.WriteLine("--- 知らない命令");
-        seq++; Req("FDDLINK " + seq + " ERASE"); Run(70);
-        Check(Sts() == "FDDLINK " + seq + " ERR COMMAND\r\n", "COMMAND: " + Sts());
-
-        Console.WriteLine("--- PING");
-        seq++; Req("FDDLINK " + seq + " PING"); Run(70);
-        Check(Sts() == "FDDLINK " + seq + " DONE\r\n" && !exited, "動いていれば DONE: " + Sts());
-
-        Console.WriteLine("--- ESC で終了");
-        keys.Enqueue(27);
-        Run(70);
-        Check(exited, "BASIC に戻る");
-        Check((cpu.Mem[0xF323] | cpu.Mem[0xF324] << 8) == 0xF100, "ディスクエラーの処理を元に戻す");
-
-        Console.WriteLine("--- QUIT (PC から終わらせる)");
-        Boot();
-        Run(150);
-        Check(Sts() == "FDDLINK 0 READY\r\n", "依頼が残っていないときの READY: " + Sts());
-        Req("FDDLINK 7 QUIT"); Run(70);
-        Check(Sts() == "FDDLINK 7 DONE\r\n" && exited, "DONE を返して BASIC に戻る: " + Sts());
-        Check((cpu.Mem[0xF323] | cpu.Mem[0xF324] << 8) == 0xF100, "ディスクエラーの処理を元に戻す");
-
-        Console.WriteLine("--- FDD がない構成");
-        fddIsNextor = true;
-        Boot();
-        Run(30);
-        Check(Screen().Contains("FDD ｶﾞ ﾐﾂｶﾘﾏｾﾝ"), "見つからないと表示");
-        keys.Enqueue(32);
-        Run(30);
-        Check(exited, "キーで BASIC に戻る");
-        fddIsNextor = false;
-
-        Console.WriteLine(fail == 0 ? "all passed" : fail + " failed");
-        return fail == 0 ? 0 : 1;
+        return AqTest();
     }
 }

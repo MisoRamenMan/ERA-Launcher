@@ -1,4 +1,4 @@
-// ERA Launcher - Windows アプリ (ESERAMair のランチャーと、DSK イメージ <-> 実 FDD)
+// ERA Launcher - Windows アプリ (ESERAMair のランチャー)
 //  中身は AirDeskCore.cs (airdesk.ps1 と同じ動き)。
 using System;
 using System.Collections.Generic;
@@ -47,7 +47,7 @@ public class MainForm : Form
         BuildUi();
         string host;
         hostBox.Text = settings.TryGetValue("host", out host) && host.Trim().Length > 0 ? host : "eseram.local";
-        FormClosing += (s, e) => { pcStop = true; SaveSettings(); };
+        FormClosing += (s, e) => SaveSettings();
     }
 
     // ---------------------------------------------------------------- 画面
@@ -82,9 +82,8 @@ public class MainForm : Form
 
         tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
         tabs.TabPages.Add(BuildShelfTab());
-        tabs.TabPages.Add(BuildPcTab());
         tabs.TabPages.Add(BuildEseramTab());
-        tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == eseramPage || tabs.SelectedTab == pcPage) RefreshEseram(true); };
+        tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == eseramPage) RefreshEseram(true); };
 
         // 下: 進み具合と記録
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(8, 4, 8, 6) };
@@ -162,205 +161,6 @@ public class MainForm : Form
         return page;
     }
 
-    // ---------------------------------------------------------------- PC フォルダ (ファイラー)
-    TextBox pcFolderBox;
-    Button pcBrowseBtn, pcShareBtn;
-    Label pcStateLabel;
-    volatile bool pcStop = true;
-    Task pcTask;
-
-    TabPage BuildPcTab()
-    {
-        var page = new TabPage("PC フォルダ") { Padding = new Padding(12), UseVisualStyleBackColor = true };
-        var flow = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
-        flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(640, 0), Margin = new Padding(0, 0, 0, 12), ForeColor = Color.FromArgb(60, 60, 70),
-            Text = "PC のフォルダを、MSX のランチャーの「PCﾌｫﾙﾀﾞ」から見られるようにします (共有している間、この画面を開いておいてください)。\n" +
-                   "MSX で選んだ BAS / BIN はその時だけ ESERAMair に送って起動します。一度送ったファイルは ESERAMair に残し、空きが足りなくなったら古いものから消します。DSK は FDD に書き込みます。" });
-        flow.Controls.Add(MakeHeading("共有するフォルダ"));
-        var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
-        pcFolderBox = new TextBox { Width = 440, Margin = new Padding(0, 4, 6, 0) };
-        string f;
-        pcFolderBox.Text = settings.TryGetValue("pcFolder", out f) ? f : "";
-        pcBrowseBtn = new Button { Text = "参照…", Width = 80, Height = 28, FlatStyle = FlatStyle.System };
-        pcBrowseBtn.Click += (s, e) =>
-        {
-            using (var d = new FolderBrowserDialog { Description = "MSX から見るフォルダ", SelectedPath = pcFolderBox.Text })
-                if (d.ShowDialog(this) == DialogResult.OK) pcFolderBox.Text = d.SelectedPath;
-        };
-        row.Controls.Add(pcFolderBox);
-        row.Controls.Add(pcBrowseBtn);
-        flow.Controls.Add(row);
-        pcShareBtn = new Button { Text = "▶ 共有を始める", Width = 220, Height = 40, FlatStyle = FlatStyle.System, Font = new Font("Yu Gothic UI", 10f, FontStyle.Bold), ForeColor = Accent, Margin = new Padding(0, 4, 0, 6) };
-        pcShareBtn.Click += (s, e) => { if (pcStop) StartShare(true); else StopShare(); };
-        var shareRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
-        shareRow.Controls.Add(pcShareBtn);
-        var prep = MakeButton("MSX 側を準備 (ランチャーに入れる)", async (s, e) => await InstallPcFolder(), 260, 30);
-        prep.Margin = new Padding(16, 9, 0, 6);
-        shareRow.Controls.Add(prep);
-        flow.Controls.Add(shareRow);
-        pcStateLabel = new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "共有していません", Margin = new Padding(2, 0, 0, 4) };
-        flow.Controls.Add(pcStateLabel);
-        flow.Controls.Add(MakeHeading("MSX からの見え方"));
-        var navRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
-        var upBtn = new Button { Text = "↑ 上へ", Width = 70, Height = 26, FlatStyle = FlatStyle.System };
-        upBtn.Click += (s, e) => PcViewUp();
-        pcFollowBox = new CheckBox { Text = "MSX で開いているフォルダに合わせる", AutoSize = true, Checked = true, Margin = new Padding(10, 5, 0, 0) };
-        pcFollowBox.CheckedChanged += (s, e) => { if (pcFollowBox.Checked && pcMsxDir != null) { pcViewDir = pcMsxDir; RefreshPcView(); } };
-        pcPathLabel = new Label { AutoSize = true, ForeColor = Accent, Margin = new Padding(10, 6, 0, 0) };
-        navRow.Controls.Add(upBtn);
-        navRow.Controls.Add(pcFollowBox);
-        navRow.Controls.Add(pcPathLabel);
-        flow.Controls.Add(navRow);
-        flow.Dock = DockStyle.Top;
-        flow.AutoSize = true;
-        flow.AutoScroll = false;
-
-        pcList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false };
-        pcList.Columns.Add("画面", 50);
-        pcList.Columns.Add("MSX での名前", 230);
-        pcList.Columns.Add("種類", 60);
-        pcList.Columns.Add("大きさ", 70, HorizontalAlignment.Right);
-        pcList.Columns.Add("MSX でできること", 150);
-        pcList.Columns.Add("PC での名前", 260);
-        pcList.ItemActivate += (s, e) =>
-        {
-            if (pcList.SelectedItems.Count == 0) return;
-            var en = (PcShare.Entry)pcList.SelectedItems[0].Tag;
-            if (en.IsUp) PcViewUp();
-            else if (en.IsDir) { SetPcViewDir(pcViewDir.Length == 0 ? en.Name : Path.Combine(pcViewDir, en.Name)); }
-        };
-        var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
-            Text = "MSX の画面に今出ているページは太字。? や ~ が付いた名前は MSX で読めない文字・長すぎる名前です (PC で名前を変えると見やすくなります)。" };
-        // ---- ESERAMair に残している写し (MSX に送ったファイル)
-        //  (場所を取らないよう 1 行だけ。一覧と削除は別の画面)
-        var cachePanel = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
-        cacheSummary = new Label { AutoSize = true, ForeColor = Color.FromArgb(60, 60, 70), Margin = new Padding(0, 8, 10, 0), Text = "ESERAMair に残している写し: (まだ読んでいません)" };
-        var cShow = MakeButton("写しを見る・消す…", (s, e) => ShowCopies(), 160);
-        cShow.Margin = new Padding(0, 2, 0, 0);
-        cachePanel.Controls.Add(cacheSummary);
-        cachePanel.Controls.Add(cShow);
-
-        page.Controls.Add(pcList);
-        page.Controls.Add(legend);
-        page.Controls.Add(cachePanel);
-        page.Controls.Add(flow);
-        pcPage = page;
-        pcFolderBox.TextChanged += (s, e) => { pcViewDir = ""; RefreshPcView(); };
-        RefreshPcView();
-        return page;
-    }
-
-    TabPage pcPage;
-    Label cacheSummary;
-    List<EseramFile> copies = new List<EseramFile>();     // ESERAMair に残している写し (最後に読んだもの)
-
-    // 写しの一覧 (選んで消せる)
-    async void ShowCopies()
-    {
-        if (!await RefreshEseramTask(false)) return;   // 最新の一覧で開く
-        using (var f = new Form { Text = "ESERAMair に残している写し", StartPosition = FormStartPosition.CenterParent, Size = new Size(760, 420), MinimizeBox = false, ShowInTaskbar = false, Font = Font, Padding = new Padding(10) })
-        {
-            var note = new Label { Dock = DockStyle.Top, AutoSize = true, MaximumSize = new Size(720, 0), ForeColor = Color.FromArgb(60, 60, 70), Padding = new Padding(0, 0, 0, 8),
-                Text = "MSX に送ったファイルは、次にすぐ使えるよう ESERAMair に残しています。空きが足りなくなると古いものから消します。\n消しても、次に MSX で使うときに PC から送り直します。" };
-            var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true };
-            list.Columns.Add("ESERAMair での名前", 140);
-            list.Columns.Add("大きさ", 70, HorizontalAlignment.Right);
-            list.Columns.Add("PC のファイル", 500);
-            foreach (var c in copies) list.Items.Add(new ListViewItem(new[] { c.Name, Kb(c.Size), c.Detail }) { Tag = c });
-            var row = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
-            Func<bool, Task> del = async all =>
-            {
-                if (await DeleteEseram(list, all)) f.Close();
-            };
-            var b1 = MakeButton("選んだ写しを消す…", async (s, e) => await del(false), 160);
-            var b2 = MakeButton("すべて消す…", async (s, e) => await del(true), 120);
-            var b3 = MakeButton("閉じる", (s, e) => f.Close(), 90);
-            foreach (var b in new[] { b1, b2, b3 }) { b.Margin = new Padding(0, 0, 8, 0); row.Controls.Add(b); }
-            list.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Delete) await del(false); };
-            f.Controls.Add(list);
-            f.Controls.Add(row);
-            f.Controls.Add(note);
-            f.ShowDialog(this);
-        }
-    }
-    // ---- MSX からの見え方 (PcShare.Entries と同じ並び・同じ名前で表示する)
-    ListView pcList;
-    CheckBox pcFollowBox;
-    Label pcPathLabel;
-    string pcViewDir = "";      // 表示中のフォルダ (共有フォルダからの相対パス)
-    string pcMsxDir;            // MSX が開いているフォルダ (共有中だけ)
-    int pcMsxPage = -1;
-
-    void SetPcViewDir(string rel)
-    {
-        pcViewDir = rel;
-        if (pcFollowBox.Checked && rel != pcMsxDir) pcFollowBox.Checked = false;   // 自分で動いたら合わせるのをやめる
-        RefreshPcView();
-    }
-
-    void PcViewUp()
-    {
-        if (pcViewDir.Length == 0) return;
-        SetPcViewDir(Path.GetDirectoryName(pcViewDir) ?? "");
-    }
-
-    // 共有中に MSX が一覧を読んだとき (PcShare のスレッドから)
-    void OnMsxListed(string rel, int page)
-    {
-        if (InvokeRequired) { BeginInvoke((Action)(() => OnMsxListed(rel, page))); return; }
-        pcMsxDir = rel;
-        pcMsxPage = page;
-        if (pcFollowBox.Checked) pcViewDir = rel;
-        RefreshPcView();
-    }
-
-    void RefreshPcView()
-    {
-        if (pcList == null) return;
-        string root = pcFolderBox.Text.Trim();
-        pcList.BeginUpdate();
-        pcList.Items.Clear();
-        try
-        {
-            if (root.Length == 0 || !Directory.Exists(root)) { pcPathLabel.Text = "(フォルダがありません)"; return; }
-            if (!Directory.Exists(Path.Combine(root, pcViewDir))) pcViewDir = "";
-            var list = PcShare.Entries(root, pcViewDir);
-            int pages = Math.Max(1, (list.Count + PcShare.MsxPageSize - 1) / PcShare.MsxPageSize);
-            bool msxHere = pcMsxDir != null && pcMsxDir == pcViewDir && !pcStop;
-            pcPathLabel.Text = PcShare.MsxName("\\" + pcViewDir) + "    " + list.Count + " 件 / " + pages + " 画面" +
-                               (msxHere ? "  (MSX は " + (pcMsxPage + 1) + " 画面目)" : "");
-            var bold = new Font(pcList.Font, FontStyle.Bold);
-            for (int i = 0; i < list.Count; i++)
-            {
-                var en = list[i];
-                int pg = i / PcShare.MsxPageSize;
-                string msx = en.IsUp ? ".." : PcShare.ListName(en.Name);
-                string kind = en.IsUp ? "上へ" : en.IsDir ? "フォルダ" : KindName(en.Kind, en.Name);
-                string size = en.IsDir || en.IsUp ? "" : (en.Size < 1024 ? en.Size + " B" : (en.Size + 1023) / 1024 + " KB");
-                string act = PcShare.Actions(en, PcShare.DefaultMaxFile);
-                var it = new ListViewItem(new[] { (pg + 1).ToString(), msx, kind, size, act, en.IsUp ? "" : en.Name }) { Tag = en };
-                if (msx != (en.IsUp ? ".." : en.Name) || act.StartsWith("大きすぎ")) it.ForeColor = Color.FromArgb(180, 80, 0);
-                if (msxHere && pg == pcMsxPage) it.Font = bold;
-                pcList.Items.Add(it);
-            }
-        }
-        catch (Exception ex) { pcPathLabel.Text = "読めません: " + ex.Message; }
-        finally { pcList.EndUpdate(); }
-    }
-
-    static string KindName(char k, string name)
-    {
-        switch (k)
-        {
-            case 'B': return "BASIC";
-            case 'N': return "BIN";
-            case 'K': return "DSK";
-            case 'R': return "ROM";
-        }
-        string ext = Path.GetExtension(name).TrimStart('.').ToUpperInvariant();
-        return ext.Length > 0 ? ext : "-";
-    }
-
     // ---------------------------------------------------------------- ESERAMair の中身
     TabPage eseramPage;
     ListView eseramList;
@@ -387,7 +187,7 @@ public class MainForm : Form
         eseramList.Columns.Add("中身", 520);
         eseramList.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Delete) await DeleteEseram(eseramList, false); else if (e.KeyCode == Keys.F5) RefreshEseram(false); };
         var legend = new Label { Dock = DockStyle.Bottom, AutoSize = true, ForeColor = Color.DimGray, Padding = new Padding(0, 4, 0, 0),
-            Text = "ERA Launcher のファイル (灰色) は消せません。PC フォルダから MSX に送った写しは、PC フォルダタブで見られます。" };
+            Text = "ERA Launcher のファイル (灰色) は消せません。" };
         eseramPage.Controls.Add(eseramList);
         eseramPage.Controls.Add(legend);
         eseramPage.Controls.Add(top);
@@ -398,19 +198,13 @@ public class MainForm : Form
 
     async void RefreshEseram(bool quiet) { await RefreshEseramTask(quiet); }
 
-    // ESERAMair の中身を読んで、ESERAMair タブの一覧と PC フォルダタブの写しの数を新しくする。読めたら true
+    // ESERAMair の中身を読んで、ESERAMair タブの一覧を新しくする。読めたら true
     async Task<bool> RefreshEseramTask(bool quiet)
     {
         List<EseramFile> files = null; long total = 0, free = 0;
         if (!await RunOp("ESERAMair の中身を読む", c => files = EseramContents.Read(c, out total, out free), quiet)) return false;
         long used = total - free;
-        long cached = files.Where(f => f.Cached).Sum(f => f.Size);
-        copies = files.Where(f => f.Cached).ToList();
-        eseramSummary.Text = string.Format("使用 {0} / 全体 {1} (空き {2})    ファイル {3} 個" + (copies.Count > 0 ? "、うち PC フォルダの写し {4} ({5} 個。PC フォルダタブで見られます)" : ""),
-            Kb(used), Kb(total), Kb(free), files.Count, Kb(cached), copies.Count);
-        cacheSummary.Text = copies.Count == 0 ? "ESERAMair に残している写し: なし"
-            : string.Format("ESERAMair に残している写し: {0} 個 ({1})", copies.Count, Kb(cached));
-        files = files.Where(f => !f.Cached).ToList();
+        eseramSummary.Text = string.Format("使用 {0} / 全体 {1} (空き {2})    ファイル {3} 個", Kb(used), Kb(total), Kb(free), files.Count);
         eseramBar.Maximum = 1000;
         eseramBar.Value = total > 0 ? (int)Math.Min(1000, used * 1000 / total) : 0;
         eseramList.BeginUpdate();
@@ -445,7 +239,7 @@ public class MainForm : Form
         files = files.Where(f => !f.System).ToList();
         if (files.Count == 0)
         {
-            MessageBox.Show(owner, all ? "ESERAMair に残している写しはありません。" : sys.Count > 0 ? "ERA Launcher が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
+            MessageBox.Show(owner, sys.Count > 0 ? "ERA Launcher が使うファイルは消せません。" : "消すファイルを一覧で選んでください。", AppName);
             return false;
         }
         var msg = new StringBuilder();
@@ -460,64 +254,6 @@ public class MainForm : Form
         Log("ESERAMair から " + files.Count + " 個のファイルを消しました: " + string.Join(", ", files.Select(f => f.Name)));
         RefreshEseram(true);
         return true;
-    }
-
-    void StartShare(bool showError)
-    {
-        string root = pcFolderBox.Text.Trim();
-        if (!Directory.Exists(root))
-        {
-            if (showError) MessageBox.Show(this, "フォルダが見つかりません: " + root, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        string host = hostBox.Text;
-        settings["pcFolder"] = root;
-        settings["pcShare"] = "1";
-        pcStop = false;
-        pcFolderBox.Enabled = pcBrowseBtn.Enabled = false;
-        pcShareBtn.Text = "■ 共有を止める";
-        pcStateLabel.Text = "共有中: " + root + " (" + host + ")";
-        pcStateLabel.ForeColor = Accent;
-        Log("PC フォルダの共有を始めました: " + root);
-        pcTask = Task.Run(() =>
-        {
-            try
-            {
-                var share = new PcShare(new EseramClient(host), root)
-                {
-                    Log = Log,
-                    Listed = OnMsxListed,
-                    AirFdBin = Resource("AIRFD.BIN"),
-                    PrepareFdd = l => { l.PollMs = 1000; l.Log = Log; l.Progress = SetProgress; }
-                };
-                share.Run(() => pcStop);
-            }
-            catch (Exception ex) { Log("PC フォルダ: " + ex.Message); }
-        });
-    }
-
-    void StopShare()
-    {
-        pcStop = true;
-        settings["pcShare"] = "0";
-        pcFolderBox.Enabled = pcBrowseBtn.Enabled = true;
-        pcShareBtn.Text = "▶ 共有を始める";
-        pcStateLabel.Text = "共有していません";
-        pcStateLabel.ForeColor = Color.DimGray;
-        pcMsxDir = null;
-        RefreshPcView();
-        Log("PC フォルダの共有を止めました");
-    }
-
-    async Task InstallPcFolder()
-    {
-        string bas = ResourceText("AIRPC.BAS"), deskBas = ResourceText("AIRDESK.BAS");
-        byte[] deskBin = Resource("AIRDESK.BIN");
-        if (await RunOp("MSX 側を準備", c => new Shelf(c).InstallPcFolder(bas, deskBin, deskBas)))
-        {
-            Log("ランチャーに「PCﾌｫﾙﾀﾞ」を入れました");
-            RefreshShelf();
-        }
     }
 
     static string[] DroppedFiles(IDataObject data, string ext)
@@ -619,7 +355,7 @@ public class MainForm : Form
             waitBox.Value = Math.Max(0, Math.Min(30, cat.Wait));
             foreach (var a in cat.Apps)
             {
-                string ini = (a.Id == "FDDLINK" || a.Id == AppDef.PcFolderId) && IniFor(a.Id) == null ? "(ERA Launcher に内蔵)" : IniFor(a.Id) ?? "";
+                string ini = IniFor(a.Id) ?? "";
                 if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (「選んだアプリを更新」で書き込んでください)";
                 var it = new ListViewItem(new[] { a.Id == cat.Auto ? "★" : "", a.Id, a.Title, ini }) { Tag = a.Id };
                 if (missing != null && missing.Contains(a.Id)) it.ForeColor = Color.Firebrick;
@@ -694,7 +430,6 @@ public class MainForm : Form
     // アプリ定義 (.ini) か内蔵のタイトル。わからなければ null
     string DefaultTitle(string id)
     {
-        if (id == AppDef.PcFolderId) return AppDef.PcFolder().Title;
         string ini = IniFor(id);
         if (ini == null) return null;
         try
@@ -776,8 +511,8 @@ public class MainForm : Form
         }
     }
 
-    // .ini のアプリ (と、builtin なら内蔵の FDD リンク) をランチャーに登録して書き込む
-    async void AddApps(string[] inis, bool fddLink = false)
+    // .ini のアプリをランチャーに登録して書き込む
+    async void AddApps(string[] inis)
     {
         var apps = new List<AppDef>();
         try
@@ -785,7 +520,6 @@ public class MainForm : Form
             if (inis != null) foreach (var f in inis) apps.Add(AppDef.FromIni(f));
             string t;
             foreach (var a in apps) if (settings.TryGetValue("title." + a.Id, out t)) a.Title = t;   // PC で付けたタイトルを残す
-            if (fddLink) apps.Add(AppDef.FddLink(Resource("FDDLINK.BIN")));
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
         if (apps.Count == 0) return;
@@ -798,18 +532,14 @@ public class MainForm : Form
         }
     }
 
-    async void PushSelected()
+    void PushSelected()
     {
         var ids = SelectedIds();
         if (ids.Count == 0) { SetStatus("書き込むアプリを一覧で選んでください"); return; }
         var inis = new List<string>();
-        bool fdd = false;
-        bool pc = false;
         foreach (var id in ids)
         {
             string ini = IniFor(id);
-            if (ini == null && id == "FDDLINK") { fdd = true; continue; }
-            if (ini == null && id == AppDef.PcFolderId) { pc = true; continue; }   // ファイラーは ERA Launcher に内蔵 (.ini はない)
             if (ini == null)
             {
                 using (var d = new OpenFileDialog { Title = id + " のアプリ定義 (.ini) を選ぶ", Filter = "アプリ定義 (*.ini)|*.ini" })
@@ -820,8 +550,7 @@ public class MainForm : Form
             }
             inis.Add(ini);
         }
-        if (pc) await InstallPcFolder();
-        if (inis.Count > 0 || fdd) AddApps(inis.ToArray(), fdd);
+        if (inis.Count > 0) AddApps(inis.ToArray());
     }
 
     async void LaunchSelected()
@@ -881,9 +610,8 @@ public class MainForm : Form
         if (MessageBox.Show(this,
             "MSX (ESERAMair) にランチャーを入れます。もう入っていれば、この ERA Launcher の版に新しくします。\n\n" +
             "  AUTOEXEC.BAS … 電源 ON でランチャーを開く (自動起動するアプリがあればそれを開く)\n" +
-            "  AIRDESK.BAS / AIRDESK.BIN … ランチャーと PCﾌｫﾙﾀﾞ の画面\n" +
-            "  AIRDESK.CAT … ランチャーに登録したアプリ (もうあればそのまま)\n" +
-            "  FDD リンク … DSK を FDD に書くときに PC から起動する (ランチャーの一覧には出ません)\n\n" +
+            "  AIRDESK.BAS / AIRDESK.BIN … ランチャー\n" +
+            "  AIRDESK.CAT … ランチャーに登録したアプリ (もうあればそのまま)\n\n" +
             "登録したアプリのファイルはそのままです。\n" +
             "今の AUTOEXEC.BAS がほかのアプリのものなら、AUTOEXEC.BAK として残します。\n" +
             "MSX はランチャーのメニュー画面か BASIC の Ok で止めておいてください。\n\nセットアップしますか？",
@@ -897,16 +625,10 @@ public class MainForm : Form
                 AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             force = true;
         }
-        string airdesk = ResourceText("AIRDESK.BAS"), autoexec = ResourceText("AUTOEXEC.BAS"), airpc = ResourceText("AIRPC.BAS");
+        string airdesk = ResourceText("AIRDESK.BAS"), autoexec = ResourceText("AUTOEXEC.BAS");
         byte[] airdeskBin = Resource("AIRDESK.BIN");
-        var fdd = AppDef.FddLink(Resource("FDDLINK.BIN"));
         string msg = null;
-        if (await RunOp("MSX をセットアップ", c =>
-        {
-            var sh = new Shelf(c);
-            msg = sh.Install(airdesk, autoexec, force, airpc, airdeskBin);
-            sh.Add(new List<AppDef> { fdd }, Log);
-        }))
+        if (await RunOp("MSX をセットアップ", c => msg = new Shelf(c).Install(airdesk, autoexec, force, airdeskBin)))
         {
             Log(msg);
             RefreshShelf();
@@ -924,8 +646,6 @@ public class MainForm : Form
             "2. アプリ定義 (.ini) をドラッグ＆ドロップしてランチャーに登録します。ビルドし直したら、ダブルクリックか「選んだアプリを更新」で MSX に書き直します。「タイトルを変える…」(F2) で MSX に出る名前を変えられます\n" +
             "3. MSX の電源を入れるとランチャーが開きます。自動起動するアプリと待ち時間も選べます\n" +
             "4. MSX がランチャーのメニュー画面にいれば、「▶ MSX で起動」で PC からアプリを起動できます\n\n" +
-            "【PC フォルダ】\n" +
-            "PC のフォルダを共有すると、MSX のランチャーの「PCﾌｫﾙﾀﾞ」から BAS / BIN の起動、FDD へのコピー、DSK の FDD への書き込みができます。MSX に送ったファイルの写し (ESERAMair に残しているもの) もここで見たり消したりできます。\n\n" +
             "【ESERAMair】\n" +
             "ESERAMair の使用量と、ランチャー・アプリのファイルを用途ごとに見られます。アプリのファイルを消せます。\n\n" +
             "書き込むときは、MSX をランチャーのメニュー画面か BASIC の Ok で止めておいてください (ディスクを読んでいる最中に書き込むと ESERAMair が止まることがあります)。",
@@ -965,7 +685,7 @@ public class MainForm : Form
         catch { }
     }
 
-    // --snapshot <出力.png>: ランチャーを読んでから画面を PNG に描いて終了する (動作確認用)。--tab 1 で PC フォルダ、2 で ESERAMair
+    // --snapshot <出力.png>: ランチャーを読んでから画面を PNG に描いて終了する (動作確認用)。--tab 1 で ESERAMair
     public void Snapshot(string outPng, int tab)
     {
         Shown += async (s, e) =>
@@ -1014,9 +734,6 @@ public class MainForm : Form
         var f = new MainForm(data);
         if (host != null) f.hostBox.Text = host;
         f.Shown += (s, e) => f.RefreshShelf(true, true);
-        string ps, pf;
-        if (snap == null && f.settings.TryGetValue("pcShare", out ps) && ps == "1" && f.settings.TryGetValue("pcFolder", out pf) && Directory.Exists(pf))
-            f.Shown += (s, e) => f.StartShare(false);
         if (snap != null) f.Snapshot(snap, tab);
         Application.Run(f);
         return 0;

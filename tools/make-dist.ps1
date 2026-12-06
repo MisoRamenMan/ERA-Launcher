@@ -1,5 +1,5 @@
 ﻿# 配布用の zip を作る: dist\ERA-Launcher-<版>.zip
-#   ERALauncher.exe (MSX 側のランチャー・PCﾌｫﾙﾀﾞ・FDD リンクを同梱)
+#   ERALauncher.exe (MSX 側のランチャーを同梱)
 #   はじめにお読みください.txt (docs\user-guide.txt)
 #   LICENSE.md (あれば)
 #   usage: .\tools\make-dist.ps1            (ビルドとテストをしてから作る)

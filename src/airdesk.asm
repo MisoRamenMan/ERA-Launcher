@@ -5,8 +5,7 @@
 ;     CLEAR 200,&H8FFF : BLOAD "AIRDESK.BIN",R
 ;  終わると 9002h に結果を置いて BASIC に戻る:
 ;     0 = ESC (BASIC へ)、1 = アプリを起動 (9003h に ID、900Ch にタイトル、どちらも 0 で終わる)、
-;     2 = AIRDESK.CAT がない、3 = PCﾌｫﾙﾀﾞ から AIRRUN.BAS を起動 (9003h に RUN / COPY / FDD、900Ch にファイル名)
-;  PCﾌｫﾙﾀﾞ (ファイラー) の画面は airfiler.inc。
+;     2 = AIRDESK.CAT がない
 ;
 ;  画面: 512x212 ドット・16 色に、6x8 ドットの文字で 85 桁 x 26 行 (FD 風)。
 ;        文字は MSX の文字 (CGTABL) を RAM に写し、01h-1Fh を罫線・アイコンに置き換えて使う。
@@ -96,7 +95,6 @@ G_DISK      equ 1Ah         ; フロッピー (DSK)
 G_CHIP      equ 1Bh         ; カートリッジ (ROM)
 NGLYPH      equ 1Bh
 MEMTOP      equ 0BFF0h      ; AIRDESK.BAS が電源 ON のときのメモリの上限を置く (BFF0h-BFF1h)。CLEAR の前に書くので、メモリの上限のすぐ下 (Disk BASIC のファイルバッファ・文字列・スタック) は避け、ページ 2 の作業領域の後ろにする
-MODEF       equ 0BFF2h      ; AIRPC.BAS が "PC" を書くと PCﾌｫﾙﾀﾞ の画面から始める
 
 ; 診断版 (SD Mapper を挿すと止まる・リセットする原因を探すため。アプリには入れない):
 ;  -DDIAG -DDIAGTXT -> AIRDIAG.BIN : SCREEN 0 のまま調べる処理を 1 歩ずつ表示し、最後に SCREEN 7 で描く
@@ -133,10 +131,6 @@ main:   ld (spsave),sp
         ld sp,STACK
         push ix
         push iy
-        ld hl,(MODEF)
-        ld (pcflag),hl
-        ld hl,0
-        ld (MODEF),hl
         ld hl,l_stk
         ld (stkfn),hl
         ld hl,p3src
@@ -151,8 +145,6 @@ main:   ld (spsave),sp
         ld (wdirty),a
         ld (cur),a
         ld (top),a
-        ld (infil),a
-        ld (fquit),a
     IFNDEF DIAGTXT
         call gfx_init
     ENDIF
@@ -187,11 +179,6 @@ main:   ld (spsave),sp
         ld b,8
         call d_border
     ENDIF
-        ld hl,(pcflag)
-        ld de,'C' * 256 + 'P'
-        or a
-        sbc hl,de
-        jp z,filer
         call draw_all
     IFDEF DIAG
         ld b,2
@@ -255,13 +242,6 @@ go_app: xor a
         ld (launch),a
         ld a,(cur)
         call app_ptrs
-        push hl
-        push de
-        ld de,s_id_pc           ; PCﾌｫﾙﾀﾞ は BASIC に戻らずにこの中で開く
-        call streq
-        pop de
-        pop hl
-        jp z,filer
         push de
         ld de,r_id
         ld b,8
@@ -664,7 +644,7 @@ draw_info:
         ld b,60
         call textn
         ; 時計の枠の 4 行目: 機種と本体のメモリ ("MSX2+ 64KB")
-        call fs_wline
+        call wl_init
         ld a,(MSXVER)
         ld hl,s_msx2
         cp 1
@@ -948,12 +928,6 @@ rowat:  ld e,a
 
 ; HL = ID -> A = アイコンの文字 (HL は変えない)
 icon_of:
-        push hl
-        ld de,s_id_pc
-        call streq
-        ld a,G_FOLD
-        jr z,.r
-        pop hl
         push hl
         ld de,s_id_deck
         call streq
@@ -1622,17 +1596,11 @@ req_poll:
         jr z,.load
         ld hl,s_a_cmd
         jp aq_answer
-.load:  ld a,1                  ; 一覧に戻ったとき (PCﾌｫﾙﾀﾞ の中ならランチャーに戻ったとき) に読み直す
+.load:  ld a,1                  ; 一覧に戻ったときに読み直す
         ld (reload),a
         ld hl,s_a_ok
         jp aq_answer
-.quit:  ld a,(infil)
-        or a
-        ld hl,s_a_menu
-        jp z,aq_answer
-        ld a,1                  ; PCﾌｫﾙﾀﾞ からランチャーの一覧へ
-        ld (fquit),a
-        ld hl,s_a_ok
+.quit:  ld hl,s_a_menu
         jp aq_answer
 .hold:  call skipsp
         call atoi               ; -> DE
@@ -2996,7 +2964,6 @@ s_rom:  db "ROM ｶｰﾄﾘｯｼﾞ", 0
 s_empty: db "ﾅｼ", 0
 s_opll: db "OPLL"
 s_pac2: db "PAC2"
-s_id_pc: db "AIRPC", 0
 s_id_deck: db "AIRDECK", 0
 s_id_frame: db "AIRFRAME", 0
 s_id_key: db "KEYCHK", 0
@@ -3033,9 +3000,50 @@ fcol:   db 0
 farg:   db 0
 fcmd:   db 0C0h
 
-        include "airfiler.inc"
-        include "airdeskq.inc"
+; wline を空にして、app_chr / app_str の書き先にする
+wl_init:
+        ld hl,wline
+        ld (dstp),hl
+        ld (hl),0
+        xor a
+        ld (dcnt),a
+        ret
 
+; HL (0-65535) -> numbuf (10 進、先頭の 0 なし)
+num16:  ld de,numbuf
+        ld ix,p10_16
+        ld b,5
+        ld c,0
+.d:     push bc
+        ld c,(ix + 0)
+        ld b,(ix + 1)
+        xor a
+.s:     sbc hl,bc
+        jr c,.e
+        inc a
+        jr .s
+.e:     add hl,bc
+        pop bc
+        ld (digit),a
+        or c
+        jr nz,.w
+        ld a,b
+        cp 1
+        jr nz,.nx               ; 最後の桁だけは 0 でも書く
+.w:     ld a,(digit)
+        add a,'0'
+        ld (de),a
+        inc de
+        ld c,1
+.nx:    inc ix
+        inc ix
+        djnz .d
+        xor a
+        ld (de),a
+        ret
+p10_16: dw 10000, 1000, 100, 10, 1
+
+        include "airdeskq.inc"
     IFDEF DIAG
 ; ---------------------------------------------------------------- 診断版だけ (どのレジスタも壊さない)
 CHPUT       equ 00A2h
@@ -3163,36 +3171,10 @@ d_border:
 
 last:                           ; ここまでをファイルに入れる
         outend
-        org last                ; ファイラーの作業領域 (ファイルには入れない。C000h まで)
-pcflag: dw 0
+        org last                ; 作業領域 (ファイルには入れない。C000h まで)
 memkb:  dw 0
 msave:  ds 256                  ; mem_test が各セグメントの先頭 1 バイトを残す (ページ 2)
 stkfn:  dw 0
-infil:  db 0
-fquit:  db 0
-fseq:   dw 0
-fpg:    db 0
-fnp:    db 0
-fnr:    db 0
-fcur:   db 0
-fcl:    db 0
-fpage:  db 0
-frs:    db 0
-ftl:    db 0
-fwsec:  db 0
-mnum:   db 0
-mcur:   db 0
-lastbits: db 0
-ftotal: dw 0
-fword:  dw 0
-mtab:   dw 0
-fpath:  ds 64
-fmsg:   ds 72
-freqs:  ds 32
-ftype:  ds FROWS
-fnam:   ds FROWS * 2
-fsbuf:  ds FSBMAX + 2
-flst:   ds FLSTMAX + 2
 ; ここからはページ 3 から移したもの (ページ 2 は切り替えないので、どこからでも使える。
 ; SD Mapper などを挿すとメモリの上限が D811h まで下がるため、ページ 3 の作業領域を詰めた)
 clkbuf: ds 17
@@ -3209,7 +3191,7 @@ dtab:   ds MAXDRV * DRVSZ
 app_id: ds MAXAPP * 2
 app_ti: ds MAXAPP * 2
 fs_end:
-        assert fs_end <= MEMTOP             ; MEMTOP-MODEF+1 (BASIC との受け渡し) は使わない
+        assert fs_end <= MEMTOP             ; MEMTOP-MEMTOP+1 (BASIC との受け渡し) は使わない
         org 0C200h              ; 作業領域 (ページ 3。電源 ON のときのメモリの上限は DE6Fh、SD Mapper を挿すと D811h)
 spsave: dw 0
 cur:    db 0

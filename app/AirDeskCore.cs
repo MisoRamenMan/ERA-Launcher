@@ -1,4 +1,4 @@
-// ERA Launcher の中身 (画面なし): ESERAMair の REST API、ランチャー、FDD リンク
+// ERA Launcher の中身 (画面なし): ESERAMair の REST API、ランチャー
 //  airdesk.ps1 と同じ動き。画面 (MainForm.cs) とテスト (tests\CoreTest.cs) から使う。
 //  C# 5 (.NET Framework 4.x 付属の csc) で書く。
 using System;
@@ -50,7 +50,6 @@ public class EseramClient
     }
 
     // ESERAMair は同時に 1 つの要求しか受け付けないので、このアプリの中で順番にする
-    //  (PC フォルダの共有が裏で動いている間も、ほかの操作ができるように)
     static readonly object Gate = new object();
 
     //  大きなファイルを書いた直後などは 503 (忙しい) が返るので、少し待ってやり直す (30 秒まで)
@@ -407,10 +406,10 @@ public class AppFile
 public class AppDef
 {
     public string Id, Title, Boot, Ini;
-    public bool Hidden;                     // ランチャーの一覧には出さない (PC から起動するだけのもの。FDD リンクなど)
+    public bool Hidden;                     // ランチャーの一覧には出さない (PC から起動するだけのもの。アプリ定義の hidden=1)
     public List<AppFile> Files = new List<AppFile>();
 
-    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRPC.BAS", "AIRRUN.BAS", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC", Catalog.FileName };
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", Catalog.FileName };
 
     public static AppDef FromIni(string path)
     {
@@ -474,20 +473,6 @@ public class AppDef
         return Encoding.GetEncoding(932).GetBytes(OldReturn.Replace(t, ReturnLine.Replace("\n", "\r\n")));
     }
 
-    // アプリに埋め込んだ FDD リンク (apps\fddlink.ini と同じ)
-    public static AppDef FddLink(byte[] bin)
-    {
-        var a = new AppDef { Id = "FDDLINK", Title = "FDD ﾘﾝｸ  DSK <-> FDD", Boot = "CLEAR 200,&H8FFF:BLOAD\"FDDLINK.BIN\",R", Ini = "(ERA Launcher に内蔵)", Hidden = true };
-        a.AddFile("FDDLINK.BIN", null, bin);
-        return a;
-    }
-
-    // ファイラー (PC のフォルダを見る。MSX 側は AIRPC.BAS。MSX をセットアップすると一緒に入る)
-    public const string PcFolderId = "AIRPC";
-    public static AppDef PcFolder()
-    {
-        return new AppDef { Id = PcFolderId, Title = "PCﾌｫﾙﾀﾞ", Boot = "RUN\"AIRPC.BAS\"", Ini = "(ERA Launcher に内蔵)" };
-    }
 }
 
 public class Shelf
@@ -533,9 +518,9 @@ public class Shelf
     }
 
     // AUTOEXEC.BAS をランチャーにする。戻り値は利用者への説明
-    //  airpcBas があれば、ファイラー (AIRPC.BAS) も入れてランチャーの先頭に登録する
+    //  前の版の PCﾌｫﾙﾀﾞ (ファイラー) が残っていれば、ランチャーから外してそのファイルを消す
     //  airdeskBin: メニュー本体のマシン語 (AIRDESK.BIN)。AIRDESK.BAS はそれを呼ぶ入口
-    public string Install(string airdeskBas, string autoexecBas, bool force, string airpcBas = null, byte[] airdeskBin = null)
+    public string Install(string airdeskBas, string autoexecBas, bool force, byte[] airdeskBin = null)
     {
         string msg = "MSX をセットアップしました (ランチャーを入れました)。";
         var cur = c.GetFile("AUTOEXEC.BAS");
@@ -558,36 +543,35 @@ public class Shelf
         if (cat == null) Write(new Catalog());
         else
             // 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
-            foreach (var id in cat.Apps.Select(x => x.Id).Concat(new[] { "FDDLINK" }).Distinct())   // 一覧に出さない FDD リンクも
+            foreach (var id in cat.Apps.Select(x => x.Id))
             {
                 var b = c.GetFile(id + ".APP");
                 var fixedApp = b == null ? null : AppDef.FixLauncher(b);
                 if (fixedApp != null) c.PutFile(id + ".APP", fixedApp);
             }
-        if (airpcBas != null) InstallPcFolder(airpcBas);
+        if (RemovePcFolder()) msg += "前の版の PCﾌｫﾙﾀﾞ を外しました。";
+        if (RemoveFddLink()) msg += "前の版の FDD リンクを外しました。";
         return msg;
     }
 
-    // ファイラー (AIRPC.BAS と AIRPC.APP) を書き込み、ランチャーになければ先頭に登録する
-    //  PCﾌｫﾙﾀﾞ の画面はランチャー本体 (AIRDESK.BIN と入口の AIRDESK.BAS) にあるので、渡されればそれも書く
-    //  (AIRPC.BAS だけ新しくすると、古い AIRDESK.BIN はランチャーの一覧に戻ってしまう)
-    public void InstallPcFolder(string airpcBas, byte[] airdeskBin = null, string airdeskBas = null)
+    // PCﾌｫﾙﾀﾞ (ファイラー) は 2026-12 にやめた。前の版が入れたものを片付ける -> 何かしたら true
+    //  (PC フォルダから送って ESERAMair に残した写しは、利用者のファイルかもしれないので消さない)
+    static readonly string[] PcFolderFiles = { "AIRPC.BAS", "AIRPC.APP", "AIRRUN.BAS", "AIRFD.BIN", "AIRFS.REQ", "AIRFS.STS", "AIRFS.LST", "AIRFS.CAC" };
+    public bool RemovePcFolder()
     {
-        if (airdeskBin != null) c.PutFile("AIRDESK.BIN", airdeskBin);
-        if (airdeskBas != null) c.PutFile("AIRDESK.BAS", MsxText.Basic(airdeskBas, "AIRDESK.BAS"));
-        var pc = AppDef.PcFolder();
-        c.PutFile("AIRPC.BAS", MsxText.Basic(airpcBas, "AIRPC.BAS"));
-        c.PutFile(pc.Id + ".APP", pc.Launcher());
-        var cat = Read() ?? new Catalog();
-        var have = cat.Find(pc.Id);
-        if (have == null)
+        bool done = false;
+        var cat = Read();
+        if (cat != null && cat.Apps.RemoveAll(a => a.Id == "AIRPC") > 0)
         {
-            cat.Apps.Insert(0, new ShelfApp { Id = pc.Id, Title = pc.Title });
+            if (cat.Auto == "AIRPC") cat.Auto = "";
             Write(cat);
+            done = true;
         }
-        else if (have.Title == "PC ﾉ ﾌｫﾙﾀﾞ") { have.Title = pc.Title; Write(cat); }   // 前の版の名前だけ直す (PC で付けたタイトルはそのまま)
+        var have = new HashSet<string>(c.ListFiles().Select(x => x.Key.ToUpperInvariant()));
+        foreach (var n in PcFolderFiles)
+            if (have.Contains(n)) { c.DeleteFile(n); done = true; }
+        return done;
     }
-
     // アプリを登録して、ファイルを書き込む (登録済みなら最新版に書き直す)
     public void Add(IList<AppDef> apps, Action<string> log)
     {
@@ -651,267 +635,18 @@ public class Shelf
         Write(cat);
     }
 
+    // FDD リンク (DSK <-> FDD) も 2026-12 にやめた (DiskPort に任せる)。前の版が入れたものを消す -> 何か消したら true
+    static readonly string[] FddLinkFiles = { "FDDLINK.BIN", "FDDLINK.APP", "DCPY.REQ", "DCPY.STS", "DCPY.DAT" };
+    public bool RemoveFddLink()
+    {
+        var have = new HashSet<string>(c.ListFiles().Select(f => f.Key.ToUpperInvariant()));
+        bool done = false;
+        foreach (var n in FddLinkFiles) if (have.Contains(n)) { c.DeleteFile(n); done = true; }
+        return done;
+    }
+
     // ランチャーにあるのに起動ファイル (<ID>.APP) がないアプリ
     public bool HasLauncher(string id) { return c.FileSize(id + ".APP") > 0; }
-}
-
-// ---------------------------------------------------------------- FDD リンク (MSX 側は FDDLINK.BIN)
-//  PC -> MSX: DCPY.REQ "FDDLINK <seq> INFO | WRITE <k> <first> <count> <total> | READ <k> <first> <count> | FORMAT <n>"
-//  MSX -> PC: DCPY.STS "FDDLINK <seq> DONE | INFO <total> <media> | CHOICES <選択肢 (改行は |)> | BUSY CONFIRM | ABORT | ERR <理由> ..."
-//  DSK は DCPY.DAT で 288 セクタ (144KB) ずつやり取りする (ESERAMair の空きに 720KB を置かなくて済むように)
-public class FddLink
-{
-    public const int ChunkSec = 288;
-    readonly EseramClient c;
-    public int PollMs = 2000;
-    public Action<string> Log;              // 進み具合の文
-    public Action Confirm;                  // MSX の画面で確認を待っているとき (1 回だけ呼ぶ)
-    public Action<int, int> Progress;       // (済んだセクタ, 全部)
-    int seq;
-
-    public FddLink(EseramClient client) { c = client; }
-
-    void Say(string s) { if (Log != null) Log(s); }
-
-    public bool AutoStart = true;           // FDD リンクが動いていなければ、MSX のランチャーから起動する
-    public bool AwaitStart;                 // MSX 側 (ファイラー) が FDD リンクを起動するので、READY を待つだけ
-    bool running;                           // 動いているのを確かめた
-
-    void StartSeq() { seq = c.NextSeq("DCPY.REQ", "FDDLINK"); }
-    void NextSeq() { seq = seq % 30000 + 1; }
-
-    // 依頼を書いて、同じ番号の返事が来るまで待つ。返事 (DONE などの部分) を返す
-    string Call(string request, int firstTimeoutSec, int timeoutSec)
-    {
-        string r = TryCall(request, firstTimeoutSec, timeoutSec);
-        if (r == null) throw new Exception("MSX が応答しません。MSX でランチャーの「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
-        return r;
-    }
-
-    // 最初の返事が firstTimeoutSec 秒のうちに来なければ null
-    string TryCall(string request, int firstTimeoutSec, int timeoutSec)
-    {
-        c.PutFile("DCPY.REQ", Encoding.ASCII.GetBytes("FDDLINK " + seq + " " + request + "\r\n"));
-        var sw = Stopwatch.StartNew();
-        bool heard = false, told = false;
-        while (true)
-        {
-            Thread.Sleep(PollMs);
-            var b = c.GetFile("DCPY.STS");
-            if (b != null)
-            {
-                var m = Regex.Match(MsxText.Decode(b), "^FDDLINK " + seq + @" (.*?)\s*$");
-                if (m.Success)
-                {
-                    string r = m.Groups[1].Value;
-                    if (r != "BUSY CONFIRM") return r;
-                    if (!told) { told = true; if (Confirm != null) Confirm(); }
-                    heard = true;
-                    continue;                   // 確認を待つ (時間切れにしない)
-                }
-            }
-            int limit = heard ? timeoutSec : firstTimeoutSec;
-            if (sw.Elapsed.TotalSeconds > limit)
-            {
-                if (heard) throw new Exception("MSX から返事がありません (" + limit + " 秒)。MSX の画面を確かめてください");
-                return null;
-            }
-        }
-    }
-
-    // FDD リンクが動いているか確かめ、動いていなければランチャーから起動する
-    public void EnsureRunning()
-    {
-        if (running) return;
-        StartSeq();
-        if (AwaitStart)
-        {
-            // MSX のファイラーが FDD リンクを起動する (DCPY.STS は呼ぶ側が先に消してある)
-            WaitReady();
-            StartSeq();
-            return;
-        }
-        if (TryCall("PING", 5, 5) != null) { running = true; return; }      // 古い FDDLINK.BIN は ERR COMMAND を返すが、動いてはいる
-        if (!AutoStart) throw new Exception("MSX が応答しません。MSX でランチャーの「FDD ﾘﾝｸ」を起動してから、もう一度やってください");
-        Say("FDD リンクが動いていないので、MSX のランチャーから起動します");
-        c.DeleteFile("DCPY.STS");
-        string r = new LauncherLink(c).Run("FDDLINK");
-        if (r == null) throw new Exception("MSX が応答しません。MSX をランチャーのメニュー画面にしてから、もう一度やってください (ほかのアプリが動いているときは、ESC などでランチャーに戻してください)");
-        if (r == "NOAPP") throw new Exception("ランチャーに FDD リンクがありません。FDD タブの「FDD リンクをランチャーに入れる」で入れてください");
-        if (r != "OK") throw new Exception("ランチャーが FDD リンクを起動できませんでした (" + r + ")");
-        WaitReady();
-    }
-
-    // FDD リンクが起動して READY を書くのを待つ (30 秒)
-    void WaitReady()
-    {
-        var sw = Stopwatch.StartNew();
-        while (sw.Elapsed.TotalSeconds < 30)
-        {
-            Thread.Sleep(Math.Min(PollMs, 1000));
-            var b = c.GetFile("DCPY.STS");
-            if (b != null && Regex.IsMatch(MsxText.Decode(b), @"^FDDLINK \d+ READY"))
-            {
-                Say("FDD リンクが起動しました");
-                running = true;
-                return;
-            }
-        }
-        throw new Exception("FDD リンクが起動しませんでした (30 秒)。MSX の画面を確かめてください");
-    }
-
-    // 動いている FDD リンクを終わらせて、ランチャーに戻す。動いていなければ false
-    public bool Quit()
-    {
-        StartSeq();
-        string r = TryCall("QUIT", 4, 10);
-        running = false;
-        return r == "DONE";
-    }
-
-    public static string ErrorText(string r, int dskSectors)
-    {
-        var w = r.Split(' ');
-        string a = w.Length > 2 ? w[2] : "";
-        switch (w.Length > 1 ? w[1] : "")
-        {
-            case "FORMAT": return "FDD のフォーマットが DSK と違います (FDD は " + a + " セクタ、DSK は " + dskSectors + " セクタ)。FDD を DSK と同じ形式 (720KB の DSK なら 2DD) でフォーマットしてください";
-            case "READ": return "FDD のセクタ " + a + " 付近を読めませんでした (ディスクが入っていない・フォーマットされていない・傷んでいる)";
-            case "WRITE": return "FDD のセクタ " + a + " 付近に書き込めませんでした (書き込み禁止になっていないか、ディスクが傷んでいないか確かめてください)";
-            case "NODATA": return "MSX が DCPY.DAT を見つけられませんでした";
-            case "SHORT": return "DCPY.DAT が途中で切れていました";
-            case "CREATE": return "MSX が ESERAMair に DCPY.DAT を作れませんでした";
-            case "FULL": return "ESERAMair の空きが足りず、MSX が DCPY.DAT を書けませんでした";
-            case "COMMAND": return "MSX 側の FDDLINK.BIN が古いようです (FDD タブの「FDD リンクをランチャーに入れる」で入れ直してください)";
-            case "CHOICE": return "フォーマットの種類の番号が違います";
-            case "FMTFAIL":
-                {
-                    int code; int.TryParse(a, out code);
-                    string why = code == 0 || code == 248 ? "書き込み禁止になっています" : code == 2 || code == 252 ? "ディスクが入っていません" : "エラーの種類 " + a;
-                    return "フォーマットできませんでした (" + why + ")";
-                }
-        }
-        return "MSX でエラー: " + r;
-    }
-
-    static Exception Fail(string r, int dskSectors)
-    {
-        return new Exception(r == "ABORT" ? "MSX で中止しました" : ErrorText(r, dskSectors));
-    }
-
-    void CheckChunkSpace()
-    {
-        long free = c.FreeSpace() + c.FileSize("DCPY.DAT");
-        long need = ChunkSec * 512 + 32 * 1024;
-        if (free < need) throw new Exception(string.Format("ESERAMair の空きが足りません (必要 {0}KB / 空き {1}KB)。不要なファイルを消してください", need / 1024, free / 1024));
-    }
-
-    void Report(int done, int total) { if (Progress != null) Progress(done, total); }
-
-    // DSK イメージを実 FDD に書き込む (最初に MSX の画面で確認する)
-    public void Write(byte[] dsk)
-    {
-        if (dsk.Length == 0 || dsk.Length % 512 != 0) throw new Exception("DSK の大きさが 512 バイト単位ではありません (" + dsk.Length + " バイト)");
-        int total = dsk.Length / 512;
-        int bpb = BitConverter.ToUInt16(dsk, 0x13);
-        if (bpb != total) Say("注意: DSK の中の総セクタ数 (" + bpb + ") とファイルの大きさ (" + total + " セクタ) が違います。ファイルの大きさで書き込みます");
-        EnsureRunning();
-        CheckChunkSpace();
-        StartSeq();
-        Report(0, total);
-        try
-        {
-            for (int k = 0; k * ChunkSec < total; k++)
-            {
-                int first = k * ChunkSec, count = Math.Min(ChunkSec, total - first);
-                var part = new byte[count * 512];
-                Array.Copy(dsk, first * 512, part, 0, part.Length);
-                c.PutFile("DCPY.DAT", part);
-                string r = Call(string.Format("WRITE {0} {1} {2} {3}", k, first, count, total), 20, 300);
-                if (r != "DONE") throw Fail(r, total);
-                Report(first + count, total);
-                NextSeq();
-            }
-        }
-        finally { c.DeleteFile("DCPY.DAT"); }
-    }
-
-    // FDD の総セクタ数とメディア ID
-    public int[] Info()
-    {
-        string r = Call("INFO", 20, 60);
-        var m = Regex.Match(r, @"^INFO (\d+) (\d+)$");
-        if (!m.Success) throw Fail(r, 0);
-        return new[] { int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value) };
-    }
-
-    // 実 FDD を DSK イメージに吸い出す
-    public byte[] Read()
-    {
-        EnsureRunning();
-        StartSeq();
-        var info = Info();
-        int total = info[0];
-        if (total <= 0 || total > 65535) throw new Exception("FDD の総セクタ数がおかしいです (" + total + ")");
-        Say(string.Format("FDD: {0} セクタ ({1}KB、メディア ID {2:X2}h) を吸い出します", total, total / 2, info[1]));
-        CheckChunkSpace();
-        var all = new MemoryStream();
-        Report(0, total);
-        try
-        {
-            for (int k = 0; k * ChunkSec < total; k++)
-            {
-                NextSeq();
-                int first = k * ChunkSec, count = Math.Min(ChunkSec, total - first);
-                string r = Call(string.Format("READ {0} {1} {2}", k, first, count), 20, 300);
-                if (r != "DONE") throw Fail(r, total);
-                var part = c.GetFile("DCPY.DAT");
-                if (part == null || part.Length != count * 512)
-                    throw new Exception(string.Format("DCPY.DAT の大きさが違います ({0} バイト、{1} バイトのはず)", part == null ? 0 : part.Length, count * 512));
-                all.Write(part, 0, part.Length);
-                Report(first + count, total);
-            }
-        }
-        finally { c.DeleteFile("DCPY.DAT"); }
-        return all.ToArray();
-    }
-
-    // フォーマットの種類 (MSX のディスク ROM が持っている選択肢。例 "2 - Double sided, 9 sectors")
-    public List<string> Choices()
-    {
-        EnsureRunning();
-        StartSeq();
-        string r = Call("FORMAT 0", 20, 60);
-        var m = Regex.Match(r, "^CHOICES ?(.*)$");
-        if (!m.Success) throw Fail(r, 0);
-        return m.Groups[1].Value.Split('|').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
-    }
-
-    // 2DD (両面) の番号。わからなければ 0
-    public static int PickDoubleSided(List<string> choices)
-    {
-        if (choices.Count <= 1) return 1;
-        var hit = choices.Where(s => Regex.IsMatch(s, @"(?i)double|2dd|720|2 ?sides?")).ToList();
-        if (hit.Count == 1)
-        {
-            var m = Regex.Match(hit[0], @"^(\d)");
-            if (m.Success) return int.Parse(m.Groups[1].Value);
-        }
-        return 0;
-    }
-
-    // 実 FDD をフォーマットする (MSX の画面で確認してから)。戻り値はフォーマット後の [総セクタ数, メディア ID] (読めなければ null)
-    public int[] Format(int choice)
-    {
-        if (choice < 1 || choice > 9) throw new Exception("フォーマットの種類は 1〜9 です");
-        EnsureRunning();
-        StartSeq();
-        string r = Call("FORMAT " + choice, 20, 300);
-        if (r != "DONE") throw Fail(r, 0);
-        NextSeq();
-        try { return Info(); }
-        catch (Exception ex) { Say("フォーマットは終わりましたが、確かめのための読み込みに失敗しました: " + ex.Message); return null; }
-    }
 }
 
 // ---------------------------------------------------------------- ランチャー (MSX の AIRDESK.BAS) への依頼
@@ -962,15 +697,13 @@ public class LauncherLink
     // MSX の時計 (MSX2 の RTC) を PC の時刻 (Windows がネットで合わせたもの) に合わせる。"TIME HH:MM:SS YY/MM/DD"。ランチャーのメニュー画面のときだけ "OK" が返る
     public bool SetTime(int timeoutMs = 3000) { return Ask("TIME " + DateTime.Now.ToString("HH:mm:ss yy/MM/dd", System.Globalization.CultureInfo.InvariantCulture), timeoutMs) == "OK"; }
 
-    // AIRDESK.CAT を読み直してもらう (タイトルを変えたときなど)。ランチャーが開いていれば "OK" (PCﾌｫﾙﾀﾞ の中ならランチャーに戻ったときに読み直す)
+    // AIRDESK.CAT を読み直してもらう (タイトルを変えたときなど)。ランチャーが開いていれば "OK"
     public bool Reload(int timeoutMs = 3000) { return Ask("LOAD", timeoutMs) == "OK"; }
 
-    // 動いているアプリに終わってもらう。"OK" (対応したアプリが終わった) / "FDD" (FDD リンクを終わらせた) / "MENU" (ランチャーのメニュー画面) / null (返事なし)
+    // 動いているアプリに終わってもらう。"OK" (対応したアプリが終わった) / "MENU" (ランチャーのメニュー画面) / null (返事なし)
     public static string QuitApp(EseramClient c)
     {
-        string r = new LauncherLink(c).Ask("QUIT", 4500);
-        if (r == null && new FddLink(c) { PollMs = 500, AutoStart = false }.Quit()) r = "FDD";
-        return r;
+        return new LauncherLink(c).Ask("QUIT", 4500);
     }
 
     // 「アプリを終わらせる」ボタン。戻り値は利用者への説明
@@ -978,7 +711,6 @@ public class LauncherLink
     {
         string r = QuitApp(c);
         if (r == "OK") return "アプリを終わらせました (MSX はランチャーに戻ります)";
-        if (r == "FDD") return "FDD リンクを終わらせました (MSX はランチャーに戻ります)";
         if (r == "MENU") return "動いているアプリはありません (MSX はランチャーのメニュー画面です)";
         if (r == null) throw new Exception("MSX が応答しません。動いているアプリは PC から終わらせられないようです。MSX で ESC などを押して、ランチャーに戻してください");
         throw new Exception("アプリを終わらせられませんでした (" + r + ")");
@@ -992,9 +724,9 @@ public class LauncherLink
         if (r == null || r == "BUSY")
         {
             string q = QuitApp(c);
-            if (q == "OK" || q == "FDD")
+            if (q == "OK")
             {
-                if (log != null) log((q == "FDD" ? "FDD リンク" : "動いていたアプリ") + "を終わらせて、ランチャーに戻しました");
+                if (log != null) log("動いていたアプリを終わらせて、ランチャーに戻しました");
                 Thread.Sleep(2000);
                 r = l.Run(id, 4);
             }
@@ -1005,5 +737,71 @@ public class LauncherLink
         if (r == "NOAPP") throw new Exception(id + " はランチャーにありません (MSX の AIRDESK.CAT が古いのかもしれません)");
         if (r != "OK") throw new Exception("ランチャーが起動できませんでした (" + r + ")。ランチャーを入れ直してください");
         return id + " を MSX で起動しました";
+    }
+}
+
+// ---------------------------------------------------------------- ESERAMair の中身
+//  ルートのファイルを、何のためのファイルかで分けて見せる (Windows アプリの「ESERAMair」タブ)
+public class EseramFile
+{
+    public string Name, Use, Detail;
+    public long Size;
+    public bool System;         // ERA Launcher が動くのに要るファイル (消させない)
+    public string AppId;        // アプリのファイル (消すとそのアプリが動かなくなる)
+}
+
+public static class EseramContents
+{
+    public const string UseAirDesk = "ERA Launcher", UseOther = "その他";
+
+    static readonly Dictionary<string, string> SystemFiles = new Dictionary<string, string>
+    {
+        { "AUTOEXEC.BAS", "起動時に動く (ランチャーを呼ぶ)" },
+        { "AUTOEXEC.BAK", "元の AUTOEXEC.BAS の控え" },
+        { "AIRDESK.BAS", "ランチャーの入口" },
+        { "AIRDESK.BIN", "ランチャー本体 (マシン語)" },
+        { Catalog.FileName, "ランチャーのアプリ一覧" },
+        { "AIRDESK.MEM", "ランチャーの設定" },
+        { "AIRDESK.REQ", "PC とのやりとり" },
+        { "AIRDESK.STS", "PC とのやりとり" },
+    };
+
+    public static List<EseramFile> Classify(IEnumerable<KeyValuePair<string, long>> files, Catalog cat)
+    {
+        var apps = new List<ShelfApp>(cat != null ? cat.Apps : new List<ShelfApp>());
+        var list = new List<EseramFile>();
+        foreach (var f in files)
+        {
+            string n = f.Key.ToUpperInvariant();
+            var e = new EseramFile { Name = f.Key, Size = f.Value };
+            string d;
+            var app = apps.FirstOrDefault(a => Path.GetFileNameWithoutExtension(n) == a.Id || n.StartsWith(a.Id));
+            if (SystemFiles.TryGetValue(n, out d)) { e.Use = UseAirDesk; e.Detail = d; e.System = true; }
+            else if (app != null)
+            {
+                e.Use = "アプリ: " + app.Title;
+                e.Detail = n == app.Id + ".APP" ? "ランチャーから起動するファイル" : "アプリのファイル";
+                e.AppId = app.Id;
+            }
+            else { e.Use = UseOther; e.Detail = ""; }
+            list.Add(e);
+        }
+        return list.OrderBy(x => x.System ? 0 : x.AppId != null ? 1 : 2).ThenBy(x => x.Use).ThenBy(x => x.Name).ToList();
+    }
+
+    public static List<EseramFile> Read(EseramClient c, out long total, out long free)
+    {
+        var size = c.DiskSize();
+        total = size[0]; free = size[1];
+        Catalog cat = null;
+        try { cat = new Shelf(c).Read(); } catch { }
+        return Classify(c.ListFiles(), cat);
+    }
+
+    // 消す (ERA Launcher のファイルは断る)
+    public static void Delete(EseramClient c, IList<EseramFile> files)
+    {
+        if (files.Any(f => f.System)) throw new Exception("ERA Launcher が使うファイルは消せません: " + string.Join(", ", files.Where(f => f.System).Select(f => f.Name)));
+        foreach (var f in files) c.DeleteFile(f.Name);
     }
 }

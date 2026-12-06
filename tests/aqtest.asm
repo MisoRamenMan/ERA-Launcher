@@ -1,4 +1,4 @@
-; テスト用: src\airdeskq.inc を 1 フレームに 1 回呼び、QUIT が来たら終わるだけのプログラム (tests\FddEmu.cs の aq で動かす)
+; テスト用: src\airdeskq.inc を 1 フレームに 1 回呼び、QUIT が来たら終わるだけのプログラム (tests\AqEmu.cs で動かす)
         output "build/AQTEST.BIN"
         org 8000h - 7
         db 0FEh
