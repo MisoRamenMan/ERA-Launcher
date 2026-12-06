@@ -70,6 +70,9 @@ public static class CoreTest
 
         Check(ask("OPEN 0") == "LIST" && text("AIRFS.LST").StartsWith("AIRFS1\r\n\\GAMES\r\n0,1,8\r\nU..\r\nNBIG1.BIN"), "フォルダを開く: " + text("AIRFS.LST"));
         Check(ask("UP") == "LIST" && text("AIRFS.LST").Contains("\r\nDGAMES\r\n"), "上のフォルダに戻る");
+        share.SlowMs = 0; log.Clear();
+        Check(ask("LIST 0") == "LIST" && log.Any(s => s.Contains("待ってもらって")), "Wi-Fi が遅いときは、先に WAIT を返してから書く: " + string.Join(" / ", log));
+        share.SlowMs = 400;
 
         Check(ask("RUN 2") == "RUN", "BAS を起動");
         string run = text("AIRRUN.BAS");
@@ -117,8 +120,66 @@ public static class CoreTest
         try { Directory.Delete(root, true); } catch { }
     }
 
+    // Wi-Fi で応答が途中で切れたとき: 気づいてやり直す。ずっと切れるなら、切れた中身を返さずに知らせる
+    //  serve(n) = n 回目の接続で送る本体の長さ (Content-Length は常に full)
+    static int FlakyServer(Func<int, int> serve, int full, out System.Net.Sockets.TcpListener listener, List<int> hits)
+    {
+        var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        l.Start();
+        listener = l;
+        var t = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                for (int n = 1; ; n++)
+                {
+                    using (var cl = l.AcceptTcpClient())
+                    {
+                        var s = cl.GetStream();
+                        var hdr = new StringBuilder();
+                        while (!hdr.ToString().EndsWith("\r\n\r\n")) { int b = s.ReadByte(); if (b < 0) break; hdr.Append((char)b); }
+                        lock (hits) hits.Add(n);
+                        int len = serve(n);
+                        var head = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + full + "\r\nConnection: close\r\n\r\n");
+                        s.Write(head, 0, head.Length);
+                        var body = new byte[len];
+                        for (int i = 0; i < len; i++) body[i] = (byte)i;
+                        s.Write(body, 0, len);
+                        s.Flush();
+                        cl.Client.Shutdown(System.Net.Sockets.SocketShutdown.Both);
+                    }
+                }
+            }
+            catch { }
+        }) { IsBackground = true };
+        t.Start();
+        return ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+    }
+
+    static void TruncationTest()
+    {
+        Console.WriteLine("--- Wi-Fi で応答が途中で切れたとき");
+        System.Net.Sockets.TcpListener l;
+        var hits = new List<int>();
+        int port = FlakyServer(n => n <= 2 ? (n == 1 ? 0 : 600) : 1175, 1175, out l, hits);
+        var c = new EseramClient("localhost:" + port) { TransientRetryMs = 10, TimeoutMs = 5000 };
+        byte[] b = null;
+        string err = Throws(() => b = c.GetFile("AUTOEXEC.BAS"));
+        Check(err == null && b != null && b.Length == 1175 && hits.Count == 3, "空・途中までの応答はやり直して、3 回目の全部を使う (接続 " + hits.Count + " 回, " + (b == null ? "-" : b.Length.ToString()) + " バイト) " + err);
+        l.Stop();
+
+        hits.Clear();
+        port = FlakyServer(n => 100, 1175, out l, hits);
+        c = new EseramClient("localhost:" + port) { TransientRetryMs = 10, TimeoutMs = 5000 };
+        b = null;
+        err = Throws(() => b = c.GetFile("AUTOEXEC.BAS"));
+        Check(err != null && err.Contains("途中で切れ") && b == null && hits.Count == c.TransientTries, "ずっと切れるなら、切れた中身は返さずに知らせる (" + hits.Count + " 回): " + err);
+        l.Stop();
+    }
+
     public static int Main(string[] args)
     {
+        TruncationTest();
         var c = new EseramClient("localhost:" + args[0]);
         string floppy = args[1], src = args[2];
         byte[] fddBin = File.ReadAllBytes(args[3]);

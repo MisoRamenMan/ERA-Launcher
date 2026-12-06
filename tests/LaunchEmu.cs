@@ -295,7 +295,7 @@ public static class LaunchEmu
 
         // PC が答えないとき
         BootFiler(false);
-        Run(800);
+        Run(3800);
         Check(Row(24).Contains("ｺﾀｴﾏｾﾝ") && Row(24).Contains("RET:ﾓｳｲﾁﾄﾞ") && Row(9).Contains("ﾅﾆﾓ"), "PC が答えない: " + Row(24).Trim());
         Png("filer-none.png");
 

@@ -924,9 +924,9 @@ fs_ask: ld hl,(fseq)
         call f_close
         ld hl,s_st_check
         call fs_note
-        ld a,10
+        ld a,30                 ; 返事を待つ回数 (2 秒ごと、60 秒まで)。Wi-Fi が遅いと PC の最初の返事 (WAIT) までに 10 秒以上かかる
         ld (ftl),a
-.wt:    ld b,60
+.wt:    ld b,120                ; 読みに行く間隔 (2 秒): PC が書く時と重なりにくくする
         call fs_frames
 .rd:    call fs_sts
         jr nc,.got
@@ -976,7 +976,7 @@ fs_ask: ld hl,(fseq)
         ld b,60
         call fs_frames
         jr .ws
-.wd:    ld a,10
+.wd:    ld a,30
         ld (ftl),a
         jr .rd
 .nw:    ld de,s_r_list

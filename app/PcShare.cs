@@ -105,6 +105,7 @@ public class PcShare
         if (!Directory.Exists(Root)) throw new UserError("共有するフォルダが見つかりません: " + Root, "PCﾌｫﾙﾀﾞｶﾞ ﾐﾂｶﾘﾏｾﾝ");
         if (!Directory.Exists(Path.Combine(Root, cur))) { cur = ""; page = 0; }
         int n;
+        Hold(seq, cmd == "LIST" || cmd == "UP" ? 2 : 6);
         switch (cmd)
         {
             case "LIST":
@@ -125,6 +126,21 @@ public class PcShare
             default:
                 throw new UserError("知らない依頼です: " + cmd, "ERA Launcher ｦ ｱﾀﾗｼｸｼﾃｸﾀﾞｻｲ");
         }
+    }
+
+    // Wi-Fi が遅いときは、最初に WAIT を返して MSX がディスクを読むのを止めてもらってから書く。
+    //  遅い Wi-Fi では小さいファイルの書き込みも数秒かかり、その間に MSX が AIRFS.STS を読むと
+    //  ESERAMair の Pico が止まることがある (2026-12-06、実機で HELLO.BAS の起動中に止まった)。
+    //  writes = この依頼で ESERAMair に送る要求のおおよその数
+    public int SlowMs = 400;
+    void Hold(int seq, int writes)
+    {
+        if (c.AvgRequestMs < SlowMs) return;
+        int secs = (int)Math.Ceiling((GraceMs + writes * c.AvgRequestMs * 2.5) / 1000.0) + 1;
+        if (secs > 60) secs = 60;
+        Reply(seq, "WAIT " + secs);
+        Say(string.Format("PC フォルダ: Wi-Fi が遅いので、MSX に {0} 秒待ってもらってから書きます (1 回 {1:0.0} 秒)", secs, c.AvgRequestMs / 1000.0));
+        Thread.Sleep(GraceMs);
     }
 
     void GoUp()

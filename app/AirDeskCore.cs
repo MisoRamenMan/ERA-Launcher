@@ -20,6 +20,13 @@ public class EseramResponse
     public bool Ok { get { return Status >= 200 && Status < 300; } }
 }
 
+// つながらない・途中で切れた (やり直せば直るかもしれない)
+public class EseramTransientException : Exception
+{
+    public bool NoResponse;
+    public EseramTransientException(string message, bool noResponse) : base(message) { NoResponse = noResponse; }
+}
+
 // ---------------------------------------------------------------- ESERAMair REST API
 public class EseramClient
 {
@@ -47,14 +54,36 @@ public class EseramClient
     static readonly object Gate = new object();
 
     //  大きなファイルを書いた直後などは 503 (忙しい) が返るので、少し待ってやり直す (30 秒まで)
+    //  ESERAMair の Wi-Fi は不安定なときがあり、つながらない・途中で切れる (届いた中身が
+    //  Content-Length より短い) ことがある。どちらも少し待って最初からやり直す (TransientTries 回まで)。
+    //  切れた中身をそのまま使うと、空や途中までのファイルを正しいものとして扱ってしまうため。
     public int BusyRetryMs = 1000;
+    public int TransientTries = 5;
+    public int TransientRetryMs = 1500;
+    //  1 回の要求にかかる時間の目安 (ミリ秒、だんだん新しい値に寄せる)。Wi-Fi が遅いかどうかの判断に使う
+    public double AvgRequestMs = 300;
     public EseramResponse Request(string method, string path, byte[] body)
     {
-        for (int i = 0; ; i++)
+        int busy = 0, broken = 0;
+        while (true)
         {
             EseramResponse r;
-            lock (Gate) r = RequestCore(method, path, body);
-            if (r.Status != 503 || i >= 30) return r;
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                lock (Gate) r = RequestCore(method, path, body);
+                AvgRequestMs = AvgRequestMs * 0.7 + sw.ElapsedMilliseconds * 0.3;
+            }
+            catch (EseramTransientException ex)
+            {
+                AvgRequestMs = AvgRequestMs * 0.7 + TimeoutMs * 0.3;     // 切れた = 遅い
+                if (++broken >= (ex.NoResponse ? 3 : TransientTries)) throw new Exception(ex.Message + (ex.NoResponse
+                    ? "。続くときは ESERAMair の Pico が止まっている可能性があるので、MSX の電源を入れ直してください (MSX のリセットでは Pico は再起動しません)。"
+                    : string.Format("。{0} 回やり直しても同じでした。ESERAMair の Wi-Fi が不安定です (ルーターとの距離や電波の混雑を確かめてください)。", TransientTries)));
+                Thread.Sleep(TransientRetryMs);
+                continue;
+            }
+            if (r.Status != 503 || busy++ >= 30) return r;
             Thread.Sleep(BusyRetryMs);
         }
     }
@@ -66,38 +95,64 @@ public class EseramClient
         req.Timeout = TimeoutMs;
         req.ReadWriteTimeout = TimeoutMs;
         req.KeepAlive = false;          // 同時に 1 リクエストしか受け付けないため
-        if (body != null)
-        {
-            req.ContentType = "application/octet-stream";
-            req.ContentLength = body.Length;
-            using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
-        }
-        else if (method != "GET")
-        {
-            req.ContentLength = 0;
-        }
         HttpWebResponse res;
-        try { res = (HttpWebResponse)req.GetResponse(); }
+        try
+        {
+            if (body != null)
+            {
+                req.ContentType = "application/octet-stream";
+                req.ContentLength = body.Length;
+                using (var s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+            }
+            else if (method != "GET")
+            {
+                req.ContentLength = 0;
+            }
+            res = (HttpWebResponse)req.GetResponse();
+        }
         catch (WebException ex)
         {
             res = ex.Response as HttpWebResponse;
             if (res == null)
-                throw new Exception(BaseUrl + " が応答しません (" + ex.Message + ")。"
-                    + "続くときは ESERAMair の Pico が止まっている可能性があるので、MSX の電源を入れ直してください"
-                    + " (MSX のリセットでは Pico は再起動しません)。");
+                throw new EseramTransientException(BaseUrl + " が応答しません (" + ex.Message + ")", true);
+        }
+        catch (IOException ex)           // 送っている途中で切れた
+        {
+            throw new EseramTransientException(BaseUrl + " との通信が途中で切れました (" + ex.Message + ")", true);
         }
         using (res)
         using (var ms = new MemoryStream())
         {
-            res.GetResponseStream().CopyTo(ms);
+            long want = res.ContentLength;   // 分からない (chunked) ときは -1
+            try { res.GetResponseStream().CopyTo(ms); }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is WebException)) throw;
+                throw new EseramTransientException(string.Format("{0} {1} の応答が途中で切れました ({2} / {3} バイト)",
+                    method, path, ms.Length, want < 0 ? "?" : want.ToString()), false);
+            }
+            if (want >= 0 && ms.Length != want)
+                throw new EseramTransientException(string.Format("{0} {1} の応答が途中で切れました ({2} / {3} バイト)",
+                    method, path, ms.Length, want), false);
             return new EseramResponse { Status = (int)res.StatusCode, Bytes = ms.ToArray() };
         }
     }
 
+    //  大きいファイルは、書いた後に ESERAMair 側の大きさを確かめる (送る途中で切れても 200 が返ることに備えて)
+    public int VerifyPutBytes = 1024;
     public void PutFile(string name, byte[] data)
     {
-        var r = Request("POST", "/fat/files/" + name, data);
-        if (!r.Ok) throw new Exception(string.Format("{0} の書き込みに失敗しました (HTTP {1}): {2}", name, r.Status, r.Text));
+        for (int i = 0; ; i++)
+        {
+            var r = Request("POST", "/fat/files/" + name, data);
+            if (!r.Ok) throw new Exception(string.Format("{0} の書き込みに失敗しました (HTTP {1}): {2}", name, r.Status, r.Text));
+            if (data.Length < VerifyPutBytes) return;
+            long got = FileSize(name);
+            if (got == data.Length) return;
+            if (i + 1 >= TransientTries)
+                throw new Exception(string.Format("{0} を書きましたが、ESERAMair 側の大きさが違います ({1} / {2} バイト)。ESERAMair の Wi-Fi が不安定です。", name, got, data.Length));
+            Thread.Sleep(TransientRetryMs);
+        }
     }
 
     public byte[] GetFile(string name)
@@ -130,11 +185,18 @@ public class EseramClient
     // ルートのファイル (名前, 大きさ)。フォルダは入れない
     public List<KeyValuePair<string, long>> ListFiles()
     {
-        var r = Request("GET", "/fat/files", null);
-        if (r.Status != 200) throw new Exception("ESERAMair のファイル一覧を読めませんでした (HTTP " + r.Status + ")");
+        // 一覧は大きさの分からない形 (chunked) で届くので、途中で切れたかどうかは JSON として読めるかで判断し、やり直す
+        object[] arr = null;
+        for (int i = 0; ; i++)
+        {
+            var r = Request("GET", "/fat/files", null);
+            if (r.Status != 200) throw new Exception("ESERAMair のファイル一覧を読めませんでした (HTTP " + r.Status + ")");
+            try { arr = new JavaScriptSerializer().DeserializeObject(r.Text) as object[]; } catch (ArgumentException) { arr = null; }
+            if (arr != null) break;
+            if (i + 1 >= TransientTries) throw new Exception("ESERAMair のファイル一覧を最後まで読めませんでした (Wi-Fi が不安定です): " + r.Text);
+            Thread.Sleep(TransientRetryMs);
+        }
         var list = new List<KeyValuePair<string, long>>();
-        var arr = new JavaScriptSerializer().DeserializeObject(r.Text) as object[];
-        if (arr == null) throw new Exception("ESERAMair のファイル一覧の形式が違います: " + r.Text);
         foreach (var o in arr)
         {
             var d = o as Dictionary<string, object>;

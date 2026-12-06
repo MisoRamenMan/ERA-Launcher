@@ -33,13 +33,25 @@ $root = $PSScriptRoot
 $base = "http://${HostName}:$Port"
 $catName = 'AIRDESK.CAT'
 $catMagic = 'AIRDESK1'
-
 # ---- ESERAMair REST API ----
 # 大きなファイルを書いた直後などは 503 (忙しい) が返るので、少し待ってやり直す
+# ESERAMair の Wi-Fi は不安定なときがあり、つながらない・途中で切れる (届いた中身が Content-Length より短い) ことがある。
+# どちらも少し待ってやり直す (切れた中身を正しいファイルとして扱わないため)。
 function Invoke-Eseram([string]$Method, [string]$UrlPath, [byte[]]$Body) {
-    for ($i = 0; ; $i++) {
+    $busy = 0; $broken = 0
+    while ($true) {
         $r = Invoke-EseramOnce $Method $UrlPath $Body
-        if ($r.Status -ne 503 -or $i -ge 30) { return $r }
+        if ($r.Broken) {
+            $broken++
+            if ($broken -ge $(if ($r.NoResponse) { 3 } else { 5 })) {
+                if ($r.NoResponse) { throw "$($r.Broken)`n続くときは Pico が止まっているかもしれないので、MSX の電源を入れ直してください。" }
+                throw "$($r.Broken)`n$broken 回やり直しても同じでした。ESERAMair の Wi-Fi が不安定です (ルーターとの距離や電波の混雑を確かめてください)。"
+            }
+            Start-Sleep -Milliseconds 1500
+            continue
+        }
+        if ($r.Status -ne 503 -or $busy -ge 30) { return $r }
+        $busy++
         Start-Sleep -Milliseconds 1000
     }
 }
@@ -49,21 +61,29 @@ function Invoke-EseramOnce([string]$Method, [string]$UrlPath, [byte[]]$Body) {
     $req.Timeout = 20000
     $req.ReadWriteTimeout = 20000
     $req.KeepAlive = $false          # 同時に 1 リクエストしか受け付けないため
-    if ($null -ne $Body) {
-        $req.ContentType = 'application/octet-stream'
-        $req.ContentLength = $Body.Length
-        $s = $req.GetRequestStream(); $s.Write($Body, 0, $Body.Length); $s.Close()
-    } elseif ($Method -ne 'GET') { $req.ContentLength = 0 }
-    try { $res = $req.GetResponse() }
+    try {
+        if ($null -ne $Body) {
+            $req.ContentType = 'application/octet-stream'
+            $req.ContentLength = $Body.Length
+            $s = $req.GetRequestStream(); $s.Write($Body, 0, $Body.Length); $s.Close()
+        } elseif ($Method -ne 'GET') { $req.ContentLength = 0 }
+        $res = $req.GetResponse()
+    }
     catch {
         $ex = $_.Exception
         while ($ex -and -not ($ex -is [Net.WebException])) { $ex = $ex.InnerException }
         if ($ex -and $ex.Response) { $res = $ex.Response }
-        else { throw "ESERAMair ($base) が応答しません: $($_.Exception.Message)`n続くときは Pico が止まっているかもしれないので、MSX の電源を入れ直してください。" }
+        else { return [pscustomobject]@{ Broken = "ESERAMair ($base) が応答しません: $($_.Exception.Message)"; NoResponse = $true } }
     }
+    $want = $res.ContentLength       # 分からない (chunked) ときは -1
     $ms = New-Object IO.MemoryStream
-    $res.GetResponseStream().CopyTo($ms); $res.Close()
-    [pscustomobject]@{ Status = [int]$res.StatusCode; Bytes = $ms.ToArray() }
+    try { $res.GetResponseStream().CopyTo($ms) }
+    catch { $res.Close(); return [pscustomobject]@{ Broken = "$Method $UrlPath の応答が途中で切れました ($($ms.Length) / $want バイト)"; NoResponse = $false } }
+    $res.Close()
+    if ($want -ge 0 -and $ms.Length -ne $want) {
+        return [pscustomobject]@{ Broken = "$Method $UrlPath の応答が途中で切れました ($($ms.Length) / $want バイト)"; NoResponse = $false }
+    }
+    [pscustomobject]@{ Status = [int]$res.StatusCode; Bytes = $ms.ToArray(); Broken = $null; NoResponse = $false }
 }
 function Get-EseramFile([string]$Name) {
     $r = Invoke-Eseram 'GET' "/fat/files/$Name" $null
