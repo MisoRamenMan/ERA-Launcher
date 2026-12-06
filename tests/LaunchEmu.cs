@@ -87,6 +87,14 @@ public static class LaunchEmu
         Check(Row(4).Contains("1:ESERAMair") && Row(4).Contains("2:?"), "スロット (SCC カートリッジは読むだけなので ?): " + Row(4).Trim());
         Check(Row(4).Contains("MSX2+ 128KB"), "機種と本体のメモリ: " + Row(4).Substring(71).Trim());
         Check(mapSeg == 2 && mapRam[2 * 0x4000] == 0x77 && page1 == 0, "メモリを調べたあとセグメント・中身・スロットを元に戻す");
+        Check(gat[4, 75] >> 4 == 15, "機種とメモリは白で出す: " + (gat[4, 75] >> 4));
+        extbio = true;
+        Boot(Cat("", 0, Apps));
+        Run(60);
+        extbio = false;
+        Check(Row(4).Contains("MSX2+ 576KB"), "マッパーが 2 台 (本体 64KB + SD Mapper 512KB) なら合計: " + Row(4).Substring(71).Trim());
+        Boot(Cat("", 0, Apps));
+        Run(60);
         Check(Row(0).IndexOf("<< ERA Launcher V1.0 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.0 >>"));
         Check(Row(6).Contains("ﾅｼ") && Row(6).Contains(" 0 ﾋﾞｮｳ") && Row(6).Contains("  4 ｺ"), "自動起動など: " + Row(6).Trim());
         Check(Row(8).Contains("ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ") && Row(9).Contains("AirDeck") && Row(9).Contains("SCC ﾌﾟﾚｲﾔｰ") && Row(9).Contains("AIRDECK"), "一覧: " + Row(9).Trim());
@@ -234,6 +242,7 @@ public static class LaunchEmu
         sccRam = new byte[0x10000]; sccRam[0] = 0x5A; sccMode = 0; sccWrites = 0; sccBank = new[] { 0, 1, 2, 3 };
         page1 = 0; page2 = 3;
         mapSeg = 2; mapRam = new byte[8 * 0x4000]; mapRam[2 * 0x4000] = 0x77;
+        if (extbio) cpu.Mem[0xFB20] = 1;
         gch = new byte[26, 85]; gat = new byte[26, 85];
         for (int r = 0; r < 26; r++) for (int c = 0; c < 85; c++) gch[r, c] = 0x20;
         int start = bin[1] | bin[2] << 8;
@@ -343,13 +352,22 @@ public static class LaunchEmu
     }
 
     // ---------------------------------------------------------------- BIOS / BDOS
+    static bool extbio;                 // true なら EXTBIO のマッパーの表を返す (本体 64KB + SD Mapper 512KB)
     static bool Trap(ushort pc)
     {
         if (sym.ContainsKey("render") && pc == sym["render"]) { Capture(); return false; }
-        if (pc >= 0x0200 && pc != 0xF37D) return false;
+        if (pc >= 0x0200 && pc != 0xF37D && pc != 0xFFCA) return false;
         switch (pc)
         {
             case 0xF37D: Bdos(); break;
+            case 0xFFCA:                                                         // EXTBIO
+                if (extbio && cpu.D == 4 && cpu.E == 1)
+                {
+                    var tbl = new byte[] { 0x83, 4, 0, 0, 0, 0, 0, 0, 0x8E, 32, 0, 0, 0, 0, 0, 0, 0 };
+                    Array.Copy(tbl, 0, cpu.Mem, 0xF200, tbl.Length);
+                    cpu.HL = 0xF200; cpu.A = 0x8E;
+                }
+                break;
             case 0x000C: cpu.A = SlotRead(cpu.A, cpu.HL); break;                 // RDSLT
             case 0x0024:                                                         // ENASLT
                 if (cpu.H >> 6 == 1) page1 = cpu.A; else if (cpu.H >> 6 == 2) page2 = cpu.A; else throw new Exception("ENASLT のページ " + cpu.H.ToString("X2"));

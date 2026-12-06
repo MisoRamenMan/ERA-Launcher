@@ -30,6 +30,8 @@ CGTABL      equ 0004h
 MSXVER      equ 002Dh
 RAMAD2      equ 0F343h
 RAMAD3      equ 0F344h
+HOKVLD      equ 0FB20h              ; ビット 0 = EXTBIO が使える
+EXTBIO      equ 0FFCAh
 DRVTBL      equ 0FB21h
 JIFFY       equ 0FC9Eh
 EXPTBL      equ 0FCC1h
@@ -661,7 +663,7 @@ draw_info:
         ld hl,s_kb
         call app_str
         ld bc,71 * 256 + 4
-        ld a,A_DIM
+        ld a,A_TXT
         call at
         ld hl,wline
         ld b,12
@@ -2004,6 +2006,7 @@ sysinfo:
         jr nc,.mk2
         ex de,hl
 .mk2:   ld (memkb),hl
+        call mem_ext            ; マッパーが何台もあるとき (SD Mapper など) は合計にする
         DSTEP "CURDRV / ALLOC"
         ; 今のドライブと容量
         ld c,_CURDRV
@@ -2827,6 +2830,44 @@ split:  ex de,hl
         jp strncpy
 
 ; ---------------------------------------------------------------- ページ 3 で動かす処理
+; メモリマッパーの合計 (KB) を memkb に。MSX-DOS2 / Nextor のマッパーの表 (EXTBIO D=4 E=1) を使う
+;  表は 8 バイトずつ (+0 スロット、0 なら終わり / +1 全セグメント数)。本体の RAM と SD Mapper などの合計になる。
+;  EXTBIO がない・表を返さない (Nextor が MSX-DOS1 の動きのとき) なら、mem_test で調べた値のまま
+mem_ext:
+        ld a,(HOKVLD)
+        rrca
+        ret nc
+        ld hl,0
+        ld de,0401h
+        xor a
+        call EXTBIO
+        ld a,h
+        or l
+        ret z
+        ld de,0
+.l:     ld a,(hl)
+        or a
+        jr z,.e
+        inc hl
+        ld a,(hl)
+        add a,e
+        ld e,a
+        jr nc,.n
+        inc d
+.n:     ld bc,7
+        add hl,bc
+        jr .l
+.e:     ld a,d
+        or e
+        ret z
+        ex de,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld (memkb),hl
+        ret
+
 p3src:
         disp P3
 p3start:
