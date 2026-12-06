@@ -31,6 +31,10 @@ public static class LaunchEmu
     static int page1, page2;
     static byte[] sccRam;
     static int sccMode, sccWrites;
+    static int highWrites, highAddr;   // D680h-EEFFh への書き込み (EF00h- はエミュレータが呼び出し元のスタックに使う。SD Mapper を挿すとメモリの上限が D811h まで下がる)
+    static int gdrvrCalls;             // _GDRVR を呼んだ回数 (0 のはず)
+    static int topWrites;              // BFF0h-BFF1h (AIRDESK.BAS が置いたメモリの上限) への書き込み
+
     static int[] sccBank;
     static byte[,] gch, gat;
     static int dta;
@@ -173,10 +177,10 @@ public static class LaunchEmu
         Run(10);
         Check(exited && Mem(0x9002) == 2, "AIRDESK.CAT がなければ 2 で戻る");
 
-        // ---- PCﾌｫﾙﾀﾞ (AIRPC.BAS が DA02h に "PC" を書いて起動したとき)
+        // ---- PCﾌｫﾙﾀﾞ (AIRPC.BAS が BFF2h に "PC" を書いて起動したとき)
         BootFiler(true);
         Run(150);
-        Check(!exited && Mem(0xDA02) == 0 && Mem(0xDA03) == 0, "PCﾌｫﾙﾀﾞ で待つ (DA02h の印は消す)");
+        Check(!exited && Mem(0xBFF2) == 0 && Mem(0xBFF3) == 0, "PCﾌｫﾙﾀﾞ で待つ (BFF2h の印は消す)");
         Check(Row(0).Contains("ERA Launcher") && Row(1).Contains("773KB") && Row(3).Contains("B:FDD") && Row(4).Contains("2:?"), "上はランチャーと同じ: " + Row(1).Trim());
         Check(Row(6).Contains("PCﾌｫﾙﾀﾞ") && gch[6, 2] == 0x0E && Row(6).Contains(@"ﾊﾞｼｮ: \ "), "6 行目は PCﾌｫﾙﾀﾞ と場所: " + Row(6).Trim());
         Check(Row(6).Contains("ﾍﾟｰｼﾞ: 1/3") && Row(6).Contains("ｺｳﾓｸ: 37 ｺ"), "ページ・項目数: " + Row(6).Trim());
@@ -294,6 +298,10 @@ public static class LaunchEmu
         Run(800);
         Check(Row(24).Contains("ｺﾀｴﾏｾﾝ") && Row(24).Contains("RET:ﾓｳｲﾁﾄﾞ") && Row(9).Contains("ﾅﾆﾓ"), "PC が答えない: " + Row(24).Trim());
         Png("filer-none.png");
+
+        Check(highWrites == 0, "D680h より上のメモリには書かない (SD Mapper で上限が D811h になっても動く): " + highWrites + (highWrites > 0 ? " 回、最後は " + highAddr.ToString("X4") + "h" : ""));
+        Check(topWrites == 0, "BFF0h-BFF1h (BASIC に返すメモリの上限) は書き換えない: " + topWrites);
+        Check(gdrvrCalls == 0, "_GDRVR は呼ばない (SD Mapper のドライバを問い合わせるとリセットする): " + gdrvrCalls);
     }
 
 
@@ -306,7 +314,7 @@ public static class LaunchEmu
     static void BootFiler(bool pc)
     {
         Boot(Cat("", 0, Apps));
-        cpu.Mem[0xDA02] = (byte)'P'; cpu.Mem[0xDA03] = (byte)'C';
+        cpu.Mem[0xBFF2] = (byte)'P'; cpu.Mem[0xBFF3] = (byte)'C';
         pcOn = pc;
     }
     static IEnumerable<string> Rows() { return Enumerable.Range(0, 26).Select(Row); }
@@ -443,7 +451,7 @@ public static class LaunchEmu
     static void Write(int a, byte v)
     {
         if (Map(a)) { byte[] m; int i = MapAddr(a, out m); m[i] = v; return; }
-        if (!Scc(a)) { cpu.Mem[a] = v; return; }
+        if (!Scc(a)) { if (a >= 0xD680 && a < 0xEF00) { highWrites++; highAddr = a; } if (a == 0xBFF0 || a == 0xBFF1) topWrites++; cpu.Mem[a] = v; return; }
         sccWrites++;
         if (a == 0xBFFE || a == 0xBFFF) { sccMode = v; return; }
         int blk = (a - 0x4000) >> 13;
@@ -601,7 +609,8 @@ public static class LaunchEmu
                     cpu.A = 0;
                     break;
                 }
-            case 0x78:                                      // _GDRVR: 1 = ESERAMair (Nextor, S1)、2 = ディスク ROM (S3-2)
+            case 0x78:                                      // _GDRVR: ランチャーは使わない (SD Mapper のドライバを問い合わせると実機がリセットするため)。呼ばれたら数える
+                gdrvrCalls++;
                 {
                     int hl = cpu.HL;
                     for (int i = 0; i < 64; i++) cpu.Mem[hl + i] = 0;
@@ -614,7 +623,7 @@ public static class LaunchEmu
                 {
                     int hl = cpu.HL;
                     for (int i = 0; i < 64; i++) cpu.Mem[hl + i] = 0;
-                    if (cpu.A == 0) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x01; cpu.Mem[hl + 2] = 0xFF; }
+                    if (cpu.A == 0) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x01; cpu.Mem[hl + 2] = 0xFF; cpu.Mem[hl + 4] = 1; }   // ESERAMair: デバイス 1
                     if (cpu.A == 1) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x8B; cpu.Mem[hl + 2] = 0xFF; }
                     cpu.A = 0;
                     break;

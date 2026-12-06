@@ -181,20 +181,14 @@ public static class FddEmu
                 {
                     int hl = cpu.HL;
                     for (int i = 0; i < 64; i++) cpu.Mem[hl + i] = 0;
-                    if (cpu.A == 0) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x01; cpu.Mem[hl + 2] = 0xFF; }
-                    if (cpu.A == 1) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x8B; cpu.Mem[hl + 2] = 0xFF; cpu.Mem[hl + 3] = 0; }
+                    if (cpu.A == 0) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x01; cpu.Mem[hl + 2] = 0xFF; cpu.Mem[hl + 4] = 1; }   // ESERAMair (Nextor: デバイス 1)
+                    if (cpu.A == 1) { cpu.Mem[hl] = 1; cpu.Mem[hl + 1] = 0x8B; cpu.Mem[hl + 2] = 0xFF; cpu.Mem[hl + 3] = 0; cpu.Mem[hl + 4] = (byte)(fddIsNextor ? 1 : 0); }   // FDD (MSX-DOS のドライバ: デバイス 0)
                     cpu.A = 0;
                     break;
                 }
-            case 0x78:                                              // _GDRVR (A = 0: D = スロット, E = セグメント)
+            case 0x78:                                              // _GDRVR: 使わない
                 {
-                    if (cpu.A != 0) throw new Exception("_GDRVR は A=0 で呼ぶはず");
-                    int hl = cpu.HL;
-                    for (int i = 0; i < 64; i++) cpu.Mem[hl + i] = 0;
-                    cpu.Mem[hl] = cpu.D; cpu.Mem[hl + 1] = cpu.E;
-                    cpu.Mem[hl + 4] = (byte)(cpu.D == 0x01 || fddIsNextor ? 0x85 : 0x00);
-                    cpu.A = 0;
-                    break;
+                    throw new Exception("_GDRVR は使わないはず (SD Mapper のドライバを問い合わせると実機がリセットする)");
                 }
             case 0x67:                                              // _FORMAT (B = ドライブ 1 = A:, A = 0: 選択肢 / 1..9: フォーマット)
                 {

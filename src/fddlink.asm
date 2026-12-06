@@ -948,16 +948,8 @@ find_fdd:
         ld d,a
         ld a,(gbuf + 3)
         ld (fdd_rel),a          ; ドライバの中でのドライブ番号
-        ld a,(gbuf + 2)
-        ld e,a
-        xor a
-        ld hl,gbuf
-        ld c,_GDRVR
-        call BDOS
-        or a
-        jr nz,.n
-        ld a,(gbuf + 4)
-        bit 7,a
+        ld a,(gbuf + 4)         ; デバイス番号: Nextor のドライバなら 1 以上、MSX-DOS のドライバは 0
+        or a                    ; (_GDRVR は使わない: SD Mapper のドライバを問い合わせるとリセットすることがある)
         jr nz,.n
         ld a,(letter)
         ret

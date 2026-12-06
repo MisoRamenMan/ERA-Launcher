@@ -1,7 +1,7 @@
 ; ===========================================================================
 ;  airfiler.inc  -  PCﾌｫﾙﾀﾞ (ファイラー) の画面。airdesk.asm に include する
 ;
-;  ランチャーで PCﾌｫﾙﾀﾞ を選ぶか、AIRPC.BAS が DA02h-DA03h に "PC" を書いてから AIRDESK.BAS を
+;  ランチャーで PCﾌｫﾙﾀﾞ を選ぶか、AIRPC.BAS が BFF2h-BFF3h に "PC" を書いてから AIRDESK.BAS を
 ;  起動すると、この画面になる。ESC でランチャーの一覧に戻る (BASIC には戻らない)。
 ;  PC (ERA Launcher の PcShare.cs) とのやりとり:
 ;     AIRFS.REQ "AIRFS <seq> LIST <ページ|-1>|OPEN <n>|RUN <n>|COPY <n>|FDD <n>|UP"

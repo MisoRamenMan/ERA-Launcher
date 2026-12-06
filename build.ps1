@@ -31,6 +31,11 @@ foreach ($name in 'drives', 'fddlink', 'airfd', 'airdesk') {
     & .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war --inc=src "--lst=build/$name.lst" "--sym=build/$name.sym" $tmp
     if ($LASTEXITCODE -ne 0) { throw "assemble failed: $name" }
 }
+# ランチャーの診断版 (アプリには入れない): AIRDIAG.BIN = SCREEN 0 で 1 歩ずつ表示、AIRDIAG7.BIN = いつもの順 (先に SCREEN 7) で表示
+& .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war --inc=src -DDIAG -DDIAGTXT "--lst=build/airdiag.lst" "--sym=build/airdiag.sym" build/airdesk.sjis.asm
+if ($LASTEXITCODE -ne 0) { throw "assemble failed: airdiag" }
+& .\tools\sjasmplus\sjasmplus.exe --nologo --msg=war --inc=src -DDIAG "--lst=build/airdiag7.lst" "--sym=build/airdiag7.sym" build/airdesk.sjis.asm
+if ($LASTEXITCODE -ne 0) { throw "assemble failed: airdiag7" }
 # Windows アプリ (ランチャーの BASIC と FDDLINK.BIN を埋め込む)。.NET Framework 4.x 付属の csc を使う
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }

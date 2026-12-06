@@ -95,9 +95,31 @@ G_DOC       equ 19h         ; 書類 (BAS)
 G_DISK      equ 1Ah         ; フロッピー (DSK)
 G_CHIP      equ 1Bh         ; カートリッジ (ROM)
 NGLYPH      equ 1Bh
-MODEF       equ 0DA02h      ; AIRPC.BAS が "PC" を書くと PCﾌｫﾙﾀﾞ の画面から始める
+MEMTOP      equ 0BFF0h      ; AIRDESK.BAS が電源 ON のときのメモリの上限を置く (BFF0h-BFF1h)。CLEAR の前に書くので、メモリの上限のすぐ下 (Disk BASIC のファイルバッファ・文字列・スタック) は避け、ページ 2 の作業領域の後ろにする
+MODEF       equ 0BFF2h      ; AIRPC.BAS が "PC" を書くと PCﾌｫﾙﾀﾞ の画面から始める
 
+; 診断版 (SD Mapper を挿すと止まる・リセットする原因を探すため。アプリには入れない):
+;  -DDIAG -DDIAGTXT -> AIRDIAG.BIN : SCREEN 0 のまま調べる処理を 1 歩ずつ表示し、最後に SCREEN 7 で描く
+;     CLEAR 200,&H8FFF : BLOAD "AIRDIAG.BIN",R
+;  -DDIAG           -> AIRDIAG7.BIN: いつもと同じ順 (先に SCREEN 7) で、1 歩ずつ画面の 10 行目から表示する
+;     CLEAR 200,&H8FFF : SCREEN 7:BLOAD "AIRDIAG7.BIN",R
+CHGMOD      equ 005Fh
+DSKIP       equ 0BFF6h      ; 診断版だけ: 止める処理 (1 = メモリ量、2 = スロット、4 = 時計、8 = ドライブ一覧。足して指定)
+    IFDEF DIAG
+    MACRO DSTEP msg
+        call d_puts
+        db msg, 0
+    ENDM
+      IFDEF DIAGTXT
+        output "build/AIRDIAG.BIN"
+      ELSE
+        output "build/AIRDIAG7.BIN"
+      ENDIF
+    ELSE
+    MACRO DSTEP msg
+    ENDM
         output "build/AIRDESK.BIN"
+    ENDIF
         org 9000h - 7
         db 0FEh
         dw start, last - 1, start
@@ -131,7 +153,11 @@ main:   ld (spsave),sp
         ld (top),a
         ld (infil),a
         ld (fquit),a
+    IFNDEF DIAGTXT
         call gfx_init
+    ENDIF
+        DSTEP "ERA Launcher DIAG"
+        DSTEP "CAT LOAD"
         call cat_load
         jr nc,.ok
         ld a,2
@@ -142,19 +168,35 @@ main:   ld (spsave),sp
         ld hl,90
         ld (ht),hl
         call sysinfo
+        DSTEP "RELEASE"
         call release
         ld a,1
         ld (ir),a
+        DSTEP "REQ POLL"
         call req_poll           ; 起動したときに残っていた依頼は覚えるだけ
         xor a
         ld (ir),a
+        DSTEP "CUR AUTO"
         call cur_auto
+    IFDEF DIAGTXT
+        DSTEP "SCREEN 7 + DRAW (BORDER: RED=DRAWING, GREEN=DONE)"
+        call d_key
+        ld a,7
+        call CHGMOD
+        call gfx_init
+        ld b,8
+        call d_border
+    ENDIF
         ld hl,(pcflag)
         ld de,'C' * 256 + 'P'
         or a
         sbc hl,de
         jp z,filer
         call draw_all
+    IFDEF DIAG
+        ld b,2
+        call d_border
+    ENDIF
         call trig_now
         ld (lasttrig),a
         xor a
@@ -1333,6 +1375,11 @@ rtc_wr: push af
 
 ; clkbuf に "2026-12-05",0,"22:58",0 (合っていなければ空白)
 rtc_read:
+    IFDEF DIAG
+        ld a,(DSKIP)
+        bit 2,a
+        jr nz,.bad
+    ENDIF
         ld c,0Dh
         ld a,08h                ; ブロック 0、時計は動かす
         call rtc_wr
@@ -1929,7 +1976,49 @@ f_close:
 ; ---------------------------------------------------------------- ドライブ・スロットを調べる
 sysinfo:
         ; 本体のメモリ (マッパーのセグメント数 x 16KB。マッパーがなければ 64KB とする)
+    IFDEF DIAG
+        DSTEP "RAMAD2 RAMAD3 EXPTBL:"
+        ld a,(RAMAD2)
+        call d_hex
+        ld a,(RAMAD3)
+        call d_hex
+        ld a,(EXPTBL)
+        call d_hex
+        ld a,(EXPTBL + 1)
+        call d_hex
+        ld a,(EXPTBL + 2)
+        call d_hex
+        ld a,(EXPTBL + 3)
+        call d_hex
+      IFDEF DIAGTXT
+        DSTEP "MEM TEST: M=TEST S=SKIP"
+.dk:    call CHGET
+        and 0DFh
+        ld b,a
+        cp 'S'
+        ld a,4                  ; S: 調べずに 4 セグメント (64KB) とする
+        jr z,.dm
+        ld a,b
+        cp 'M'
+        jr nz,.dk
+      ELSE
+        DSTEP "MEM TEST"
+        ld a,(DSKIP)
+        bit 0,a
+        ld a,4
+        jr nz,.dm
+      ENDIF
         call mem_test
+        push af
+        DSTEP "SEGMENTS:"
+        pop af
+        push af
+        call d_hex
+        pop af
+.dm:
+    ELSE
+        call mem_test
+    ENDIF
         ld l,a
         ld h,0
         or a
@@ -1947,6 +2036,7 @@ sysinfo:
         jr nc,.mk2
         ex de,hl
 .mk2:   ld (memkb),hl
+        DSTEP "CURDRV / ALLOC"
         ; 今のドライブと容量
         ld c,_CURDRV
         call AQ_BDOS
@@ -1994,41 +2084,81 @@ sysinfo:
         ld a,1
         ld (capok),a
 .drivers:
-        ; ドライバ (_GDRVR)
+        ; ドライバの表 (dtab) を、ドライブ文字の情報 (_GDLI) から作る。
+        ; _GDRVR (ドライバの名前) は使わない: SD Mapper (Nextor ドライバ 1.0.4) を挿すと、ESERAMair の Nextor から
+        ; そのドライバを _GDRVR で問い合わせたときにリセット・停止することがあるため (2026-12-06 実機)。
+        ; 名前は、いまのドライブ (ランチャーを起動したドライブ) のドライバを ESERAMair、ほかの Nextor ドライバを Nextor とする。
+        ; デバイス番号 (+4) が 0 のドライブは昔の MSX-DOS のドライバ (= FDD) とみなす。
         xor a
         ld (ndrv),a
-        ld ix,dtab
-        ld a,1
-.dl:    ld (drvidx),a
-        push ix
+        ld (drvidx),a
+    IFDEF DIAG
+        ld a,(DSKIP)
+        bit 3,a
+        jp nz,.slots
+    ENDIF
+.dl:
+    IFDEF DIAG
+        DSTEP "DRV"
+        ld a,(drvidx)
+        call d_hex
+    ENDIF
+        ld a,(drvidx)
         ld hl,gbuf
-        ld c,_GDRVR
+        ld c,_GDLI
         call AQ_BDOS
-        pop ix
         or a
         jr nz,.dend
         ld a,(gbuf + 0)
-        ld (ix + 0),a
+        cp 1
+        jr nz,.dn
+        call find_drv
+        jr nc,.dn               ; もう表にある
+        ld a,(ndrv)
+        cp MAXDRV
+        jr nc,.dn
+        ld l,a
+        ld h,0
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        add hl,hl
+        ld de,dtab
+        add hl,de
+        push hl
+        pop ix
         ld a,(gbuf + 1)
+        ld (ix + 0),a
+        ld a,(gbuf + 2)
         ld (ix + 1),a
-        ld a,(gbuf + 4)
-        ld (ix + 2),a
+        ld hl,s_nextor
+        ld c,81h                ; Nextor のドライバ (デバイスを使う)
+        ld a,(curdrv)
+        ld b,a
+        ld a,(drvidx)
+        cp b
+        jr nz,.dnx
+        ld hl,s_eseram
+        jr .dnf
+.dnx:   ld a,(gbuf + 4)
+        or a
+        jr nz,.dnf
+        ld c,0                  ; 昔の MSX-DOS のドライバ
+.dnf:   ld (ix + 2),c
         push ix
         pop de
         inc de
         inc de
         inc de
-        ld hl,gbuf + 8
         ld b,12
-        call strncpy_trim
-        ld de,DRVSZ
-        add ix,de
+        call strncpy
         ld hl,ndrv
         inc (hl)
-        ld a,(drvidx)
+.dn:    ld a,(drvidx)
         inc a
-        cp MAXDRV + 1
-        jr c,.dl
+        ld (drvidx),a
+        cp 8
+        jp c,.dl
 .dend:  ; ドライブ文字 (_GDLI)
         ld hl,drvstr
         ld (dstp),hl
@@ -2041,6 +2171,12 @@ sysinfo:
         call strncpy
         xor a
 .ll:    ld (letter),a
+    IFDEF DIAG
+        DSTEP "GDLI"
+        ld a,(letter)
+        call d_hex
+        ld a,(letter)
+    ENDIF
         ld hl,gbuf
         ld c,_GDLI
         call AQ_BDOS
@@ -2250,7 +2386,17 @@ find_drv:
         ret
 
 ; islot のスロットに何があるか -> HL = 名前
-ident:  ; ディスクのドライバ
+ident:
+    IFDEF DIAG
+        DSTEP "SLOT"
+        ld a,(islot)
+        call d_hex
+        ld a,(DSKIP)
+        bit 1,a
+        ld hl,s_empty
+        ret nz
+    ENDIF
+        ; ディスクのドライバ
         ld ix,dtab
         ld a,(ndrv)
         or a
@@ -2837,6 +2983,8 @@ s_kb:   db "KB", 0
 s_turbor: db "turboR ", 0
 s_sep:  db "  ", 0
 s_fdd:  db "FDD", 0
+s_eseram: db "ESERAMair", 0
+s_nextor: db "Nextor", 0
 s_mount: db "ﾏｳﾝﾄ", 0
 s_ramdisk: db "RAMﾃﾞｨｽｸ", 0
 s_unk:  db "?", 0
@@ -2888,6 +3036,131 @@ fcmd:   db 0C0h
         include "airfiler.inc"
         include "airdeskq.inc"
 
+    IFDEF DIAG
+; ---------------------------------------------------------------- 診断版だけ (どのレジスタも壊さない)
+CHPUT       equ 00A2h
+      IFDEF DIAGTXT
+; 1 文字 (A) / 改行: SCREEN 0 は BIOS で
+d_out:  jp CHPUT
+d_nl:   push af
+        ld a,13
+        call CHPUT
+        ld a,10
+        call CHPUT
+        pop af
+        ret
+      ELSE
+; 1 文字 (A) / 改行: SCREEN 7 はランチャーの文字で、10-24 行目に (下まで行ったら 10 行目に戻る)
+d_out:  push af
+        push bc
+        push de
+        push hl
+        push ix
+        push iy
+        ld e,a
+        ld a,(d7col)
+        cp COLS
+        jr nc,.x
+        ld b,a
+        inc a
+        ld (d7col),a
+        ld a,(d7row)
+        ld c,a
+        ld a,A_TXT
+        push de
+        call at
+        pop de
+        ld a,e
+        call chr
+.x:     pop iy
+        pop ix
+        pop hl
+        pop de
+        pop bc
+        pop af
+        ret
+d_nl:   push af
+        push bc
+        xor a
+        ld (d7col),a
+        ld a,(d7row)
+        inc a
+        cp 25
+        jr c,.s
+        ld a,10
+.s:     ld (d7row),a
+        ld b,COLS               ; 行を消す
+.c:     ld a,' '
+        call d_out
+        djnz .c
+        xor a
+        ld (d7col),a
+        pop bc
+        pop af
+        ret
+d7row:  db 9
+d7col:  db 0
+      ENDIF
+; call d_puts : db "文字列", 0  -> 改行してから表示
+d_puts: ex (sp),hl
+        push af
+      IFNDEF DIAGTXT
+        push bc                 ; SCREEN 7 版: 前の行 (16 進の値も) を読めるよう約 1 秒待つ
+        ld b,50
+.w:     ei
+        halt
+        djnz .w
+        pop bc
+      ENDIF
+        call d_nl
+.l:     ld a,(hl)
+        inc hl
+        or a
+        jr z,.e
+        call d_out
+        jr .l
+.e:     pop af
+        ex (sp),hl
+        ret
+; A を空白 + 16 進 2 桁で表示
+d_hex:  push af
+        ld a,' '
+        call d_out
+        pop af
+        push af
+        rrca
+        rrca
+        rrca
+        rrca
+        call .n
+        pop af
+        push af
+        call .n
+        pop af
+        ret
+.n:     and 0Fh
+        add a,'0'
+        cp '9' + 1
+        jr c,.p
+        add a,7
+.p:     jp d_out
+; キーを待つ
+d_key:  push af
+        DSTEP "[PUSH ANY KEY]"
+        call CHGET
+        pop af
+        ret
+; 周りの色を B にする
+d_border:
+        push af
+        push bc
+        ld c,7
+        call WRTVDP
+        pop bc
+        pop af
+        ret
+    ENDIF
+
 last:                           ; ここまでをファイルに入れる
         outend
         org last                ; ファイラーの作業領域 (ファイルには入れない。C000h まで)
@@ -2920,9 +3193,24 @@ ftype:  ds FROWS
 fnam:   ds FROWS * 2
 fsbuf:  ds FSBMAX + 2
 flst:   ds FLSTMAX + 2
+; ここからはページ 3 から移したもの (ページ 2 は切り替えないので、どこからでも使える。
+; SD Mapper などを挿すとメモリの上限が D811h まで下がるため、ページ 3 の作業領域を詰めた)
+clkbuf: ds 17
+clklast: ds 17
+numbuf: ds 16
+namebuf: ds 32
+descbuf: ds 42
+diskname: ds 18
+drvstr: ds 70
+slotstr: ds 70
+linebuf: ds 90
+wline:  ds 120
+dtab:   ds MAXDRV * DRVSZ
+app_id: ds MAXAPP * 2
+app_ti: ds MAXAPP * 2
 fs_end:
-        assert fs_end <= 0C000h
-        org 0C200h              ; 作業領域 (ページ 3。電源 ON のときのメモリの上限は DE6Fh)
+        assert fs_end <= MEMTOP             ; MEMTOP-MODEF+1 (BASIC との受け渡し) は使わない
+        org 0C200h              ; 作業領域 (ページ 3。電源 ON のときのメモリの上限は DE6Fh、SD Mapper を挿すと D811h)
 spsave: dw 0
 cur:    db 0
 oldcur: db 0
@@ -2974,24 +3262,11 @@ dstp:   dw 0
 dcnt:   db 0
 auto_id: ds 9
 tmpid:  ds 9
-clkbuf: ds 17
-clklast: ds 17
-numbuf: ds 16
-namebuf: ds 32
-descbuf: ds 42
-diskname: ds 18
-drvstr: ds 70
-slotstr: ds 70
-linebuf: ds 90
-wline:  ds 120
 gbuf:   ds 64
 fcb:    ds 37
-dtab:   ds MAXDRV * DRVSZ
-app_id: ds MAXAPP * 2
-app_ti: ds MAXAPP * 2
 font:   ds 2048
 catbuf: ds CATMAX + 2
 data_end:
-        assert data_end <= 0DA00h          ; AIRDESK.BAS はメモリの上限がここより上かを確かめ、DA00h-DA01h に上限を残してから呼ぶ
+        assert data_end <= 0D680h          ; AIRDESK.BAS はメモリの上限が D690h 以上かを確かめてから呼ぶ (SD Mapper を挿すと D811h)
         assert last <= 0C000h
         assert p3end <= STACK - 100h

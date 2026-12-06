@@ -2,7 +2,7 @@
 ;  AIRFD.BIN  -  ERA Launcher ファイラー用: 内蔵 FDD のドライブ文字を調べる
 ;
 ;  ファイラー (AIRPC.BAS) が「FDD にコピー」するときに使う。FDD リンクと同じく、
-;  「Nextor ではない (MSX-DOS の) ドライバのドライブ」を FDD とする。
+;  「Nextor ではない (MSX-DOS の) ドライバのドライブ」(_GDLI のデバイス番号が 0) を FDD とする。
 ;  ディスクには触らない。結果は C003h に置く (0 = A: ... 7 = H:、FFh = 見つからない)。
 ;
 ;  使い方 (BASIC):
@@ -32,18 +32,8 @@ find:   xor a
         ld a,(gbuf + 0)
         cp 1                ; 1 = ドライバに割り当てられたドライブ
         jr nz,.n
-        ld a,(gbuf + 1)
-        ld d,a              ; ドライバのスロット
-        ld a,(gbuf + 2)
-        ld e,a              ; セグメント
-        xor a
-        ld hl,gbuf
-        ld c,_GDRVR
-        call BDOS
-        or a
-        jr nz,.n
-        ld a,(gbuf + 4)
-        bit 7,a             ; 7 ビット目が 1 = Nextor のドライバ
+        ld a,(gbuf + 4)     ; デバイス番号: Nextor のドライバ (デバイスを使う) なら 1 以上、MSX-DOS のドライバは 0
+        or a                ; (_GDRVR でドライバを問い合わせると、SD Mapper を挿したときにリセットすることがあるので使わない)
         jr nz,.n
         ld a,(letter)
         ld (result),a
