@@ -71,6 +71,8 @@ public static class CoreTest
         hits.Clear();
         port = FlakyServer(n => 100, 1175, out l, hits);
         c = new EseramClient("localhost:" + port) { TransientRetryMs = 10, TimeoutMs = 5000 };
+        Check(new EseramClient("192.168.1.9").HostIp() == "192.168.1.9" && new EseramClient("http://10.0.0.5:8080/").HostIp() == "10.0.0.5", "IP で指定したらそのまま");
+        Check(c.HostIp() == "127.0.0.1", "名前なら引き直す (localhost): " + c.HostIp());
         b = null;
         err = Throws(() => b = c.GetFile("AUTOEXEC.BAS"));
         Check(err != null && err.Contains("途中で切れ") && b == null && hits.Count == c.TransientTries, "ずっと切れるなら、切れた中身は返さずに知らせる (" + hits.Count + " 回): " + err);

@@ -49,6 +49,20 @@ public class EseramClient
         BaseUrl = "http://" + h;
     }
 
+    // つないでいる ESERAMair の IPv4 アドレス ("192.168.1.9")。名前 (eseram.local) なら引き直す。わからなければ null
+    public string HostIp()
+    {
+        string h = new Uri(BaseUrl).Host;
+        IPAddress a;
+        if (IPAddress.TryParse(h, out a)) return a.ToString();
+        try
+        {
+            var v4 = Dns.GetHostAddresses(h).FirstOrDefault(x => x.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+            return v4 == null ? null : v4.ToString();
+        }
+        catch { return null; }
+    }
+
     // ESERAMair は同時に 1 つの要求しか受け付けないので、このアプリの中で順番にする
     static readonly object Gate = new object();
 

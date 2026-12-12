@@ -21,6 +21,7 @@ public class MainForm : Form
 
     TextBox hostBox;
     ToolStripLabel freeLabel;
+    ToolStripLabel ipLabel;          // つないでいる ESERAMair の IP アドレス (クリックでコピー)
     ToolStripStatusLabel status;
     TabControl tabs;
     ListView shelfList;
@@ -71,9 +72,16 @@ public class MainForm : Form
         };
         clockTimer.Start();
         freeLabel = new ToolStripLabel("") { ForeColor = Color.DimGray };
+        ipLabel = new ToolStripLabel("") { ToolTipText = "ESERAMair の IP アドレス (クリックでコピー)" };
+        ipLabel.Click += (s, e) =>
+        {
+            string ip = ipLabel.Tag as string;
+            if (ip == null) return;
+            try { Clipboard.SetText(ip); SetStatus("IP アドレス " + ip + " をコピーしました"); } catch { }
+        };
         var helpBtn = new ToolStripButton("？") { Alignment = ToolStripItemAlignment.Right, ToolTipText = "使い方" };
         helpBtn.Click += (s, e) => ShowHelp();
-        tool.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ESERAMair:"), hostHost, checkBtn, new ToolStripSeparator(), freeLabel, helpBtn });
+        tool.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ESERAMair:"), hostHost, checkBtn, ipLabel, new ToolStripSeparator(), freeLabel, helpBtn });
         actionItems.Add(checkBtn);
 
         var statusStrip = new StatusStrip();
@@ -325,19 +333,22 @@ public class MainForm : Form
     // syncClock: ランチャーの右上の時計も PC の時刻に合わせる (起動時と「接続確認」だけ。メニュー画面でないと 3 秒待つため)
     async void RefreshShelf(bool quiet = false, bool syncClock = false)
     {
-        Catalog cat = null; bool ours = false; long free = 0; bool timeSet = false;
+        Catalog cat = null; bool ours = false; long free = 0; bool timeSet = false; string ip = null;
         var missing = new HashSet<string>();
         bool ok = await RunOp("接続確認", c =>
         {
             free = c.FreeSpace();
+            ip = c.HostIp();
             var sh = new Shelf(c);
             cat = sh.Read();
             ours = sh.AutoexecIsOurs();
             if (cat != null) foreach (var a in cat.Apps) if (!sh.HasLauncher(a.Id)) missing.Add(a.Id);
             if (syncClock && cat != null && ours) try { timeSet = new LauncherLink(c).SetTime(); } catch { }
         }, quiet);
-        if (!ok) { freeLabel.Text = ""; return; }
+        if (!ok) { freeLabel.Text = ""; ipLabel.Text = ""; ipLabel.Tag = null; return; }
         freeLabel.Text = string.Format("空き {0}KB", free / 1024);
+        ipLabel.Tag = ip;
+        ipLabel.Text = ip == null ? "" : "IP " + ip;
         ShowShelf(cat, missing);
         if (timeSet) Log("MSX の時計を " + DateTime.Now.ToString("HH:mm") + " に合わせました");
         if (cat == null) SetStatus("ESERAMair につながりました。ランチャーがまだありません。「MSX をセットアップ…」から始めてください", true);
