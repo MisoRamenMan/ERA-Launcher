@@ -93,6 +93,7 @@ public static class LaunchEmu
         Run(60);
         extbio = false;
         Check(Row(4).Contains("MSX2+ 576KB"), "マッパーが 2 台 (本体 64KB + SD Mapper 512KB) なら合計: " + Row(4).Substring(71).Trim());
+        Check(Row(25).TrimEnd().EndsWith("IP 192.168.1.9") && Row(25).Length - Row(25).TrimEnd().Length == 1 && (gat[25, 73] >> 4) == 15, "右下に ESERAMair の IP アドレス (TCP/IP UNAPI): " + Row(25).Trim());
         Boot(Cat("", 0, Apps));
         Run(60);
         Check(Row(0).IndexOf("<< ERA Launcher V1.0 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.0 >>"));
@@ -100,6 +101,7 @@ public static class LaunchEmu
         Check(Row(8).Contains("ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ") && Row(9).Contains("AirDeck") && Row(9).Contains("SCC ﾌﾟﾚｲﾔｰ") && Row(9).Contains("AIRDECK"), "一覧: " + Row(9).Trim());
         Check((gat[8, 6] & 15) == 13 && (gat[9, 6] & 15) == 4, "カーソルの行は桃色");
         Check(Row(25).Contains("RET") && Row(25).Contains("ESC") && Row(25).Contains("BASIC"), "キーの説明: " + Row(25).Trim());
+        Check(!Row(25).Contains("IP "), "TCP/IP UNAPI がなければ IP は出さない");
         Check(Row(1).Substring(71, 13).Trim() == "" && Row(2).Substring(71, 13).Trim() == "", "時計が合っていないうちは表示しない");
         Check(sccWrites == 0 && sccMode == 0 && sccBank.SequenceEqual(new[] { 0, 1, 2, 3 }) && sccRam[0] == 0x5A, "SCC カートリッジ (AirDeck 用) には何も書かない: " + sccWrites);
         Check(page1 == 0 && page2 == 3, "スロットを元に戻す");
@@ -367,6 +369,16 @@ public static class LaunchEmu
                     Array.Copy(tbl, 0, cpu.Mem, 0xF200, tbl.Length);
                     cpu.HL = 0xF200; cpu.A = 0x8E;
                 }
+                if (extbio && cpu.D == 0x22 && cpu.E == 0x22 && Encoding.ASCII.GetString(cpu.Mem, 0xF847, 7) == "TCP/IP\0")
+                {
+                    // ESERAMair の TCP/IP UNAPI (スロット 1 の ROM、入口 4100h) が 1 つ
+                    if (cpu.A == 0) cpu.B = 1;
+                    else if (cpu.A == 1) { cpu.A = 1; cpu.B = 0xFF; cpu.HL = 0x4100; }
+                }
+                break;
+            case 0x001C:                                                         // CALSLT (IY の上位 = スロット, IX = アドレス)
+                if (cpu.IY >> 8 != 1 || cpu.IX != 0x4100 || cpu.A != 2 || cpu.B != 1) throw new Exception(string.Format("想定外の CALSLT {0:X4} {1:X4} A={2} B={3}", cpu.IY, cpu.IX, cpu.A, cpu.B));
+                cpu.A = 0; cpu.L = 192; cpu.H = 168; cpu.E = 1; cpu.D = 9;       // TCPIP_GET_IPINFO: L.H.E.D = 192.168.1.9
                 break;
             case 0x000C: cpu.A = SlotRead(cpu.A, cpu.HL); break;                 // RDSLT
             case 0x0024:                                                         // ENASLT

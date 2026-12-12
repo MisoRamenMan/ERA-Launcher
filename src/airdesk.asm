@@ -19,6 +19,7 @@
 ; ===========================================================================
 
 RDSLT       equ 000Ch
+CALSLT      equ 001Ch
 ENASLT      equ 0024h
 WRTVDP      equ 0047h
 CHSNS       equ 009Ch
@@ -32,6 +33,7 @@ RAMAD2      equ 0F343h
 RAMAD3      equ 0F344h
 HOKVLD      equ 0FB20h              ; ビット 0 = EXTBIO が使える
 EXTBIO      equ 0FFCAh
+ARG         equ 0F847h              ; UNAPI の名前を置く場所
 DRVTBL      equ 0FB21h
 JIFFY       equ 0FC9Eh
 EXPTBL      equ 0FCC1h
@@ -447,6 +449,7 @@ draw_all:
         call draw_status
         call draw_list
         call draw_keys
+        call draw_ip
         ld a,0FFh
         ld (clklast),a
         jp clock
@@ -982,6 +985,121 @@ keybar: push hl
         call chr
         pop hl
         jr .l
+
+; 25 行目の右端: ESERAMair の IP アドレス (わからなければ出さない)
+draw_ip:
+        ld hl,ipbuf
+        ld a,(hl)
+        or a
+        ret z
+        ld b,0
+.n:     ld a,(hl)
+        or a
+        jr z,.w
+        inc hl
+        inc b
+        jr .n
+.w:     ld a,COLS - 4
+        sub b                   ; "IP " + アドレス + 右に 1 桁あける
+        ld b,a
+        ld c,25
+        ld a,A_LBL
+        call at
+        ld hl,s_ip
+        call text
+        ld a,A_TXT
+        ld (tattr),a
+        ld hl,ipbuf
+        jp text
+
+; ESERAMair の IP アドレスを TCP/IP UNAPI (ESERAMair の Nextor ドライバ、FW v1.4 から) で調べて ipbuf に
+;  "192.168.1.9" の形で入れる。UNAPI がない・ROM でない・エラー・0.0.0.0 なら ipbuf は空のまま
+ip_get:
+        xor a
+        ld (ipbuf),a
+        ld a,(HOKVLD)
+        rrca
+        ret nc
+        ld hl,s_tcpip
+        ld de,ARG
+        ld bc,7
+        ldir
+        xor a
+        ld b,a
+        ld de,2222h
+        call EXTBIO             ; -> B = 見つかった数
+        ld a,b
+        or a
+        ret z
+        ld hl,s_tcpip           ; ARG がこわされていてもいいように置き直す
+        ld de,ARG
+        ld bc,7
+        ldir
+        ld a,1
+        ld de,2222h
+        call EXTBIO             ; -> A = スロット、B = セグメント (FFh = ROM)、HL = 入口
+        ld (ipent),hl
+        ld c,a
+        ld a,h
+        cp 0C0h
+        jr nc,.p3               ; ページ 3 なら直接呼ぶ
+        ld a,b
+        inc a
+        ret nz                  ; マッパーの RAM にあるものは呼ばない
+        push hl
+        pop ix
+        ld h,c
+        ld l,0
+        push hl
+        pop iy
+        ld a,2                  ; TCPIP_GET_IPINFO
+        ld b,1                  ; 自分の IP アドレス
+        call CALSLT
+        ei
+        jr .got
+.p3:    ld a,2
+        ld b,1
+        call .jp
+.got:   or a
+        ret nz                  ; エラー
+        ld (ipraw),hl           ; L.H.E.D の順
+        ld (ipraw + 2),de
+        ld a,h
+        or l
+        or d
+        or e
+        ret z                   ; まだ決まっていない (0.0.0.0)
+        ld hl,ipraw
+        ld de,ipbuf
+        ld b,4
+.o:     push bc
+        push hl
+        push de
+        ld l,(hl)
+        ld h,0
+        call num16              ; -> numbuf
+        pop de
+        ld hl,numbuf
+.c:     ld a,(hl)
+        or a
+        jr z,.cd
+        ld (de),a
+        inc hl
+        inc de
+        jr .c
+.cd:    ld a,'.'
+        ld (de),a
+        inc de
+        pop hl
+        inc hl
+        pop bc
+        djnz .o
+        dec de
+        xor a
+        ld (de),a               ; 最後の "." を消す
+        ret
+.jp:    ld hl,(ipent)
+        jp (hl)
 
 ; 時計 (変わったときだけ描く)。clklast を FFh にすると必ず描く
 clock:  call rtc_read           ; -> clkbuf "2026-12-05" 0 "22:58" 0 (合っていなければ空白)
@@ -2007,6 +2125,8 @@ sysinfo:
         ex de,hl
 .mk2:   ld (memkb),hl
         call mem_ext            ; マッパーが何台もあるとき (SD Mapper など) は合計にする
+        DSTEP "TCP/IP UNAPI"
+        call ip_get             ; ESERAMair の IP アドレス (右下に出す)
         DSTEP "CURDRV / ALLOC"
         ; 今のドライブと容量
         ld c,_CURDRV
@@ -3014,6 +3134,8 @@ keys:   db "RET", 0, " ｷﾄﾞｳ ", 0
         db G_LEFT, G_RIGHT, 0, " ﾏﾁｼﾞｶﾝ ", 0
         db "ESC", 0, " BASIC ", 0
         db 0
+s_tcpip: db "TCP/IP", 0
+s_ip:   db "IP ", 0
 s_q_hold: db "HOLD", 0
 s_q_quit: db "QUIT", 0
 s_q_time: db "TIME", 0
@@ -3214,6 +3336,9 @@ last:                           ; ここまでをファイルに入れる
         outend
         org last                ; 作業領域 (ファイルには入れない。C000h まで)
 memkb:  dw 0
+ipbuf:  ds 16                   ; ESERAMair の IP アドレス ("192.168.1.9" 0。わからなければ空)
+ipraw:  ds 4
+ipent:  dw 0
 msave:  ds 256                  ; mem_test が各セグメントの先頭 1 バイトを残す (ページ 2)
 stkfn:  dw 0
 ; ここからはページ 3 から移したもの (ページ 2 は切り替えないので、どこからでも使える。
