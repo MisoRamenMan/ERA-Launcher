@@ -1,4 +1,4 @@
-# ERA Launcher V1.0 — ESERAMair のランチャー
+# ERA Launcher V1.1 — ESERAMair のランチャー
 
 ESERAMair で MSX アプリを開発・利用するときに、`AUTOEXEC.BAS` を書き換えずにアプリを切り替えるための仕組みです。
 開発用のランチャーとして、できるだけ身軽にしています（ESERAMair のファームウェアが新しくなっても移りやすいように）。
@@ -18,6 +18,8 @@ ESERAMair で MSX アプリを開発・利用するときに、`AUTOEXEC.BAS` �
 DSK イメージと FDD の読み書き・フォーマットは DiskPort に任せています（ERA Launcher は FDD に触りません）。
 
 PC からの起動は、MSX がランチャーのメニュー画面にいるときに使えます（ランチャーが約 1.5 秒ごとに `AIRDESK.REQ` を見ています）。PC から終わらせられるアプリ（下の「アプリ側の対応」）が動いているときは、終わらせてから起動します。「■ アプリを終わらせる」でも終わらせられます。対応していないアプリが動いているときは、MSX で ESC などを押してランチャーに戻してください。
+
+ESERAMair の今の IP アドレスは、ツールバーの「接続確認」の右に出ます（クリックでコピー）。MSX のランチャー画面でも右下に出ます（ESERAMair のファームウェア v1.4 以降の TCP/IP UNAPI で調べます）。
 
 ランチャー（AIRDESK.BAS と AIRDESK.BIN）は ERALauncher.exe に入っているので、exe だけでもランチャーを入れられます。設定（ESERAMair のアドレスなど）は `%APPDATA%\ERALauncher\settings.txt` に保存します。
 

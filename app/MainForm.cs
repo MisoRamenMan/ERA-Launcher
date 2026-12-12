@@ -14,7 +14,7 @@ using System.Windows.Forms;
 public class MainForm : Form
 {
     public const string AppName = "ERA Launcher";
-    public const string AppVersion = "V1.0";
+    public const string AppVersion = "V1.1";
 
     readonly string dataDir;
     readonly Dictionary<string, string> settings = new Dictionary<string, string>();
