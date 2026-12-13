@@ -41,6 +41,7 @@ public static class SdEmu
     static bool exited;
     static int highWrites, highAddr;
     static int gdrvrCalls;
+    static int allocCalls;
     // SD カード (B:) の FAT のまね: クラスタ 4KB、最初から空いている場所に置く (隙間があればとびとびになる)
     const int CL = 4096;
     static int[] fat;               // クラスタ -> 次 (0 = 空き、0xFFFF = 最後)
@@ -126,7 +127,7 @@ public static class SdEmu
         Check(l.SequenceEqual(new[] { "D GAMES", "." }), "LIST B:\\ (\".\" と \"..\" は出さない): " + string.Join(" | ", l));
         l = Ask("LIST B:\\NONE", true);
         Check(l.Length == 1 && l[0].StartsWith("ERR "), "ないフォルダの LIST: " + l[0]);
-        Check(Ask("HELLO")[0] == "SDLINK 1 B: " + (30000 - 3) * 32 + " 960000", "書いたぶん空きが減る: " + Last());
+        Check(Ask("HELLO")[0] == "SDLINK 1 B: " + (30000 - 4) * 32 + " 960000", "書いたぶん空きが減る (ファイルごとにクラスタに切り上げ、上書きは前のぶんを戻す): " + Last());
 
         // ---- SD カード以外には触らない
         Check(Ask("PUT A:\\X.BIN 10")[0] == "ERR DRIVE" && !files.ContainsKey("A:\\X.BIN"), "ESERAMair (A:) には書かない");
@@ -144,6 +145,8 @@ public static class SdEmu
         Check(Ask("DEL B:\\GAMES\\TEST.BIN")[0] == "ERR D7", "ないファイルの DEL: " + Last());
         Ask("DEL B:\\GAMES\\BIG.BIN"); Ask("DEL B:\\GAMES\\ZERO.BIN");
         Check(Ask("RMDIR B:\\GAMES")[0] == "OK" && !dirs.Contains("B:\\GAMES"), "空のフォルダは RMDIR で消せる");
+        Check(Ask("HELLO")[0] == "SDLINK 1 B: 960000 960000", "消したぶん空きが戻る: " + Last());
+        Check(allocCalls == 1, "空きを数える (_ALLOC) のは起動したときの 1 回だけ (" + allocCalls + " 回)");
 
         // ---- 書き込みの途中で切れる -> 書きかけを消して、待ち受けに戻る
         int before = opens;
@@ -151,7 +154,7 @@ public static class SdEmu
         RunUntil(() => Lines().Contains("GO"));
         Send(Data(9000));
         RunUntil(() => files.ContainsKey("B:\\CUT.BIN") && files["B:\\CUT.BIN"].Length == 8192);
-        Check(files["B:\\CUT.BIN"].Length == 8192, "途中まで書いている (4KB ずつ)");
+        Check(files["B:\\CUT.BIN"].Length == 8192, "途中まで書いている (8KB ずつ)");
         state = 7;                                         // CLOSE-WAIT (PC が切った)
         RunUntil(() => opens > before);
         Check(!files.ContainsKey("B:\\CUT.BIN") && handles.Count == 0, "切れたら書きかけのファイルを閉じて消す");
@@ -424,7 +427,7 @@ public static class SdEmu
         toMsx = new Queue<byte>();
         fromMsx = new List<byte>();
         exited = false;
-        highWrites = 0; gdrvrCalls = 0;
+        highWrites = 0; gdrvrCalls = 0; allocCalls = 0;
         if (withTcp) cpu.Mem[0xFB20] = 1;
         int start = bin[1] | bin[2] << 8;
         Array.Copy(bin, 7, cpu.Mem, start, bin.Length - 7);
@@ -580,7 +583,8 @@ public static class SdEmu
             case 0x1B:                                      // _ALLOC
                 {
                     if (cpu.E != 2) throw new Exception("_ALLOC のドライブ " + cpu.E);
-                    int total = 30000, free = (int)Math.Max(0, total - Math.Ceiling(Used() / 32768.0));
+                    allocCalls++;
+                    int total = 30000, free = Math.Max(0, total - files.Where(f => f.Key.StartsWith("B:")).Sum(f => (f.Value.Length + 32767) / 32768));
                     cpu.A = 64; cpu.BC = 512; cpu.DE = (ushort)total; cpu.HL = (ushort)free;
                     break;
                 }

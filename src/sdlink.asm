@@ -62,8 +62,9 @@ ERR_BUFFER  equ 13
 
 PORT        equ 8001
 RXSZ        equ 512
-DSZ         equ 4096
+DSZ         equ 8192        
 LINEMAX     equ 120
+OBUFSZ      equ 160         ; 返事 1 行の場所 (CR LF こみ)
 LOGN        equ 14          ; ログの行数 (8 行目から)
 LOGW        equ 40          ; 1 行の場所 (39 文字 + 0)
 TIMEOUT     equ 1800        ; 書き込み中、これだけのフレーム (約 30 秒) データが来なければやめる
@@ -111,9 +112,33 @@ start:
         ld a,T_ABORT            ; 前に残っていた接続をすべて捨てる
         call tcall
         call tcp_listen
+        jr nc,.lsok
+        ; 断られた: 前の接続の後片付け (TCP の TIME_WAIT) が ESERAMair に残っているかもしれないので、
+        ;  1 秒ごとに 3 分までやり直す (ESC でやめる)
+        ld hl,s_lwait
+        call set_msg
+        ld hl,180
+        ld (idlecnt),hl
+.lsr:   ld b,60
+.lsw:   push bc
+        call chk_esc
+        pop bc
+        jp c,quit
+        push bc
+        call idle
+        pop bc
+        djnz .lsw
+        call tcp_listen
+        jr nc,.lsok
+        ld hl,(idlecnt)
+        dec hl
+        ld (idlecnt),hl
+        ld a,h
+        or l
+        jr nz,.lsr
         ld hl,s_e_listen
-        jp c,fatal
-        ld hl,s_wait
+        jp fatal
+.lsok:  ld hl,s_wait
         call set_msg
 
 ; ---------------------------------------------------------------- いつもの流れ
@@ -337,7 +362,6 @@ cmdtab: dw s_c_hello, c_hello
 
 ; ---- HELLO -> "SDLINK 1 B: <空き KB> <全体 KB>"
 c_hello:
-        call get_free
         call draw_head
         call lb_start
         ld hl,s_r_hello
@@ -362,11 +386,35 @@ c_hello:
 c_quit:
         ld hl,s_r_bye
         call reply
+        ; PC が先に切るのを待ってから切る (先に切った側に後片付け (TIME_WAIT) が残る。
+        ;  ESERAMair に残ると、すぐ次に起動したとき待ち受けを断られる)
+        ld hl,120
+        ld (idlecnt),hl
+.pw:    ei
+        halt
+        ld a,T_WAIT
+        call tcall
         ld a,(conn)
+        ld b,a
+        ld hl,0
+        ld a,T_STATE
+        call tcall
+        or a
+        jr nz,.cl               ; もうない
+        ld a,b
+        cp 4
+        jr nz,.cl               ; PC が切った (CLOSE-WAIT)
+        ld hl,(idlecnt)
+        dec hl
+        ld (idlecnt),hl
+        ld a,h
+        or l
+        jr nz,.pw
+.cl:    ld a,(conn)
         ld b,a
         ld a,T_CLOSE
         call tcall
-        ld b,30                 ; BYE が届くよう、少し待つ
+        ld b,30                 ; 閉じ終わるまで少し待つ
 .w:     push bc
         ei
         halt
@@ -380,6 +428,7 @@ c_quit:
 c_del:
         call path_ok
         ret c
+        call old_size           ; 消す前の大きさ (tmp32。フォルダなら 0)
         ld de,(argp)
         ld c,_DELETE
         call BDOS
@@ -387,7 +436,7 @@ c_del:
         jp nz,err_dos
         ld hl,s_l_del
         call log_path
-        call get_free
+        call free_add
         call draw_head
         jp reply_ok
 
@@ -474,7 +523,6 @@ c_defrag:
         call del_tmps
         ld hl,s_l_dfail
         call log_path
-        call get_free
         call draw_head
         pop af
         jp err_dos
@@ -492,7 +540,6 @@ c_defrag:
         call del_tmps
         ld hl,s_l_dfok
         call log_path
-        call get_free
         call draw_head
         ld hl,1
 
@@ -799,6 +846,8 @@ c_put:
         ld de,puttot
         ld bc,4
         ldir
+        call old_size           ; 上書きするなら、前のファイルのぶん空きが戻る
+        call free_add
         ld de,(argp)
         xor a
         ld b,0
@@ -921,7 +970,9 @@ c_put:
         ld c,_CLOSE
         call BDOS
         call put_progress
-        call get_free
+        ld hl,puttot
+        call size_kb
+        call free_sub
         call draw_head
         jp reply_ok
 ; dbuf の dfill バイトを書く (Cy=1: 失敗、A = エラー)
@@ -1026,14 +1077,29 @@ put_progress:
 ; ---------------------------------------------------------------- 返事
 reply_ok:
         ld hl,s_r_ok
-; HL の文字列 + CR LF を PC に送る
+; HL の文字列 + CR LF を PC に送る。1 回で送る (文字と改行を分けて送ると、2 回目が相手の
+;  受け取りの知らせを待たされて、1 往復が数百ミリ秒延びる)
 reply:
-        push hl
-        call strlen             ; -> BC
-        pop de
-        call tsend
-        ld de,s_crlf
-        ld bc,2
+        ld de,obuf
+        ld bc,0
+.cp:    ld a,(hl)
+        or a
+        jr z,.end
+        ld (de),a
+        inc hl
+        inc de
+        inc c
+        ld a,c
+        cp OBUFSZ - 2
+        jr c,.cp
+.end:   ld a,0Dh
+        ld (de),a
+        inc de
+        ld a,0Ah
+        ld (de),a
+        inc c
+        inc c
+        ld de,obuf
 ; DE から BC バイトを送る (出口がいっぱいなら待つ)
 tsend:
         ld a,b
@@ -1247,6 +1313,12 @@ get_free:
         ld e,a
         ld c,_ALLOC
         call BDOS               ; A = 1 クラスタのセクタ数、DE = 全クラスタ、HL = 空きクラスタ
+        push af
+        srl a                   ; 1 クラスタの KB (2 のべき)
+        jr nz,.ck
+        inc a
+.ck:    ld (clkb),a
+        pop af
         push de
         push af
         call mul16x8            ; 空き -> C:HL (セクタ数)
@@ -1268,6 +1340,94 @@ get_free:
         ld (hl),c
         inc hl
         ld (hl),0
+        ret
+
+; 空きは起動したときに 1 回だけ数え (_ALLOC は大きな SD カードだと FAT を全部読むので数秒かかる)、
+;  あとは書いたり消したりしたぶんを足し引きする (2026-12-14: HELLO 1 回に 3.9 秒かかっていた)
+
+; argp のファイルの大きさを、クラスタ単位の KB で tmp32 に (ない・フォルダなら 0)
+old_size:
+        ld hl,0
+        ld (tmp32),hl
+        ld (tmp32 + 2),hl
+        ld de,(argp)
+        ld b,0
+        ld ix,fib
+        ld c,_FFIRST
+        call BDOS
+        or a
+        ret nz
+        ld hl,fib + 21
+
+; HL の 4 バイトの大きさ (バイト) を、クラスタ単位に切り上げた KB で tmp32 に
+size_kb:
+        ld de,tmp32
+        ld bc,4
+        ldir
+        ld hl,(tmp32)           ; 1023 を足して 1024 で割る
+        ld de,1023
+        add hl,de
+        ld (tmp32),hl
+        ld hl,(tmp32 + 2)
+        ld de,0
+        adc hl,de
+        ld (tmp32 + 2),hl
+        ld b,10
+.sh:    ld hl,tmp32 + 3
+        srl (hl)
+        dec hl
+        rr (hl)
+        dec hl
+        rr (hl)
+        dec hl
+        rr (hl)
+        djnz .sh
+        ld a,(clkb)             ; クラスタの KB に切り上げる
+        dec a
+        ld e,a
+        ld d,0
+        ld hl,(tmp32)
+        add hl,de
+        ld (tmp32),hl
+        ld hl,(tmp32 + 2)
+        ld de,0
+        adc hl,de
+        ld (tmp32 + 2),hl
+        ld a,(clkb)
+        dec a
+        cpl
+        ld hl,tmp32
+        and (hl)
+        ld (hl),a
+        ret
+
+; freekb += tmp32
+free_add:
+        ld hl,(freekb)
+        ld de,(tmp32)
+        add hl,de
+        ld (freekb),hl
+        ld hl,(freekb + 2)
+        ld de,(tmp32 + 2)
+        adc hl,de
+        ld (freekb + 2),hl
+        ret
+
+; freekb -= tmp32 (0 より小さくはしない)
+free_sub:
+        ld hl,(freekb)
+        ld de,(tmp32)
+        or a
+        sbc hl,de
+        ld (freekb),hl
+        ld hl,(freekb + 2)
+        ld de,(tmp32 + 2)
+        sbc hl,de
+        ld (freekb + 2),hl
+        ret nc
+        ld hl,0
+        ld (freekb),hl
+        ld (freekb + 2),hl
         ret
 
 ; HL * A -> C:HL
@@ -1682,6 +1842,7 @@ s_e_dos1:   db " MSX-DOS2 ﾃﾞ ｳｺﾞｲﾃｲﾏｾﾝ (SD Mapper ﾅｼ?)
 s_e_nosd:   db " SD ｶｰﾄﾞ ﾉ ﾄﾞﾗｲﾌﾞ ｶﾞ ﾐﾂｶﾘﾏｾﾝ", 0
 s_e_notcp:  db " TCP/IP ｶﾞ ﾂｶｴﾏｾﾝ (ESERAMair v1.4~)", 0
 s_e_listen: db " ﾏﾁｳｹ ｦ ﾋﾗｹﾏｾﾝ (TCP/IP ﾉ ｴﾗｰ)", 0
+s_lwait:    db " ﾏﾁｳｹ ﾉ ｼﾞｭﾝﾋﾞｦ ﾏｯﾃｲﾏｽ (ESC: ﾔﾒﾙ)", 0
 s_e_esc:    db "ﾁｭｳｼ ", 0
 s_l_put:    db "ｶｷｺﾐ ", 0
 s_l_del:    db "ｹｽ   ", 0
@@ -1736,6 +1897,7 @@ extn:       dw 0
 clus:       dw 0
 iter:       dw 0
 cpkb:       dw 0
+clkb:       db 1
 namep:      dw 0
 tmpend:     dw 0
 rxn:        dw 0
@@ -1763,5 +1925,6 @@ tline       equ patbuf + LINEMAX + 8
 fib         equ tline + 64
 gbuf        equ fib + 64
 logbuf      equ gbuf + 64
-work_end    equ logbuf + LOGN * LOGW
+obuf        equ logbuf + LOGN * LOGW
+work_end    equ obuf + OBUFSZ
         assert work_end <= 0D600h

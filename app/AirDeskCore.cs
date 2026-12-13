@@ -903,7 +903,8 @@ public class SdLink : IDisposable
         if (log != null) log("MSX で SD リンクを起動します");
         LauncherLink.Launch(c, AppId, log, true);
         var sw = Stopwatch.StartNew();
-        while (sw.ElapsedMilliseconds < 20000)
+        // MSX は待ち受けを断られると 3 分までやり直す (前の接続の後片付けが ESERAMair に残っているとき) ので、それより少し長く待つ
+        while (sw.ElapsedMilliseconds < 200000)
         {
             Thread.Sleep(1000);
             s = TryOpen(ip, Port, 2500);
