@@ -348,13 +348,11 @@ public class ShelfApp
     public string Where { get { return Loc.Length > 1 ? Loc.Substring(1) : ""; } }
 }
 
-// AIRDESK.CAT: 1 行目 AIRDESK1 / 2 行目 自動起動する ID (空 = しない) / 3 行目 待ち秒数 / 4 行目から "ID,タイトル" か "ID,タイトル,場所" (ShelfApp.Loc)
+// AIRDESK.CAT: 1 行目 AIRDESK1 / 2・3 行目 前の版の自動起動の ID と待ち秒数 (2026-12-14 に自動起動をやめた。読み飛ばし、空と 0 を書く) / 4 行目から "ID,タイトル" か "ID,タイトル,場所" (ShelfApp.Loc)
 public class Catalog
 {
     public const string FileName = "AIRDESK.CAT";
     const string Magic = "AIRDESK1";
-    public string Auto = "";
-    public int Wait = 3;
     public List<ShelfApp> Apps = new List<ShelfApp>();
 
     public static Catalog Parse(byte[] b)
@@ -362,8 +360,7 @@ public class Catalog
         string t = MsxChars.Decode(b.Where(x => x != 0x1A).ToArray());
         var lines = t.Replace("\r\n", "\n").Split('\n');
         if (lines.Length < 3 || lines[0] != Magic) throw new Exception(FileName + " の形式が違います");
-        var c = new Catalog { Auto = lines[1].Trim() };
-        int w; c.Wait = int.TryParse(lines[2].Trim(), out w) ? w : 0;
+        var c = new Catalog();
         for (int i = 3; i < lines.Length; i++)
         {
             int p = lines[i].IndexOf(',');
@@ -377,7 +374,7 @@ public class Catalog
 
     public byte[] ToBytes()
     {
-        var lines = new List<string> { Magic, Auto, Wait.ToString() };
+        var lines = new List<string> { Magic, "", "0" };
         lines.AddRange(Apps.Select(a => a.Id + "," + a.Title + (string.IsNullOrEmpty(a.Loc) ? "" : "," + a.Loc)));
         return MsxChars.Encode(string.Join("\r\n", lines) + "\r\n", FileName);   // MSX の文字コード (ひらがなも書ける)
     }
@@ -435,7 +432,7 @@ public class AppDef
     public bool Hidden;                     // ランチャーの一覧には出さない (PC から起動するだけのもの。アプリ定義の hidden=1)
     public List<AppFile> Files = new List<AppFile>();
 
-    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", Catalog.FileName };
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRDESK.SDC", Catalog.FileName };
 
     public static AppDef FromIni(string path)
     {
@@ -619,7 +616,6 @@ public class Shelf
         var cat = Read();
         if (cat != null && cat.Apps.RemoveAll(a => a.Id == "AIRPC") > 0)
         {
-            if (cat.Auto == "AIRPC") cat.Auto = "";
             Write(cat);
             done = true;
         }
@@ -651,7 +647,7 @@ public class Shelf
             }
             c.PutFile(a.Id + ".APP", a.Launcher());
             var e = cat.Find(a.Id);
-            if (a.Hidden) { if (e != null) { cat.Apps.Remove(e); if (cat.Auto == a.Id) cat.Auto = ""; } }
+            if (a.Hidden) { if (e != null) cat.Apps.Remove(e); }
             else if (e != null) { e.Title = a.Title; e.Loc = a.Loc ?? ""; } else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title, Loc = a.Loc ?? "" });
         }
         Write(cat);
@@ -675,19 +671,7 @@ public class Shelf
         var e = cat.Find(id);
         if (e == null) throw new Exception(id + " はランチャーにありません");
         cat.Apps.Remove(e);
-        if (cat.Auto == id) cat.Auto = "";
         c.DeleteFile(id + ".APP");
-        Write(cat);
-    }
-
-    // id = "" で自動起動しない
-    public void SetAuto(string id, int wait)
-    {
-        if (wait < 0 || wait > 30) throw new Exception("待ち時間は 0〜30 秒にしてください");
-        var cat = ReadInstalled();
-        if (id.Length > 0 && cat.Find(id) == null) throw new Exception(id + " はランチャーにありません");
-        cat.Auto = id;
-        cat.Wait = wait;
         Write(cat);
     }
 
@@ -820,6 +804,7 @@ public static class EseramContents
         { "AIRDESK.BIN", "ランチャー本体 (マシン語)" },
         { Catalog.FileName, "ランチャーのアプリ一覧" },
         { "AIRDESK.MEM", "ランチャーの設定" },
+        { "AIRDESK.SDC", "SD カードの空き (ランチャーに出す)" },
         { "AIRDESK.REQ", "PC とのやりとり" },
         { "AIRDESK.STS", "PC とのやりとり" },
     };

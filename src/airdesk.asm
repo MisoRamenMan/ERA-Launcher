@@ -149,7 +149,6 @@ main:   ld (spsave),sp
         ld (launch),a
         ld (reload),a
         ld (ir),a
-        ld (wdirty),a
         ld (cur),a
         ld (top),a
     IFNDEF DIAGTXT
@@ -157,6 +156,7 @@ main:   ld (spsave),sp
     ENDIF
         DSTEP "ERA Launcher DIAG"
         DSTEP "CAT LOAD"
+        call sdc_load
         call cat_load
         jr nc,.ok
         ld a,2
@@ -175,8 +175,6 @@ main:   ld (spsave),sp
         call req_poll           ; 起動したときに残っていた依頼は覚えるだけ
         xor a
         ld (ir),a
-        DSTEP "CUR AUTO"
-        call cur_auto
     IFDEF DIAGTXT
         DSTEP "SCREEN 7 + DRAW (BORDER: RED=DRAWING, GREEN=DONE)"
         call d_key
@@ -239,10 +237,6 @@ loop:   ei
         jp z,go_sel
         cp ' '
         jp z,go_sel
-        and 0DFh
-        cp 'A'
-        jp nz,loop
-        call toggle_auto
         jp loop
 
 go_dos: ld a,3
@@ -280,40 +274,12 @@ go_app: ld a,(launch)
         call strncpy
 .code:  ld a,1
         ld (r_code),a
-quit:   ld a,(wdirty)
-        or a
-        call nz,cat_save
-        call gfx_exit
+quit:   call gfx_exit
         call KILBUF
         pop iy
         pop ix
         ld sp,(spsave)
         ei
-        ret
-
-; 起動したときのカーソル: 自動起動のアプリ (なければ先頭)
-cur_auto:
-        ld a,(napps)
-        or a
-        ret z
-        ld b,a
-        ld c,0
-.l:     push bc
-        ld a,c
-        call app_ptrs
-        ld de,auto_id
-        call streq
-        pop bc
-        jr z,.f
-        inc c
-        djnz .l
-        ret
-.f:     ld a,c
-        ld (cur),a
-        sub LROWS - 1
-        ret c
-        ret z
-        ld (top),a
         ret
 
 ; ボタン 1 / 2 (どちらかが押されていれば A = FFh)
@@ -371,12 +337,7 @@ stick:  xor a
 .act:   ld a,(laststk)
         ld hl,(stkfn)
         jp (hl)
-.rel:   ld a,(wdirty)           ; 待ち時間はキーを離したときに保存する
-        or a
-        ret z
-        xor a
-        ld (wdirty),a
-        jp cat_save
+.rel:   ret
 
 ; ランチャーの一覧でのスティック (A = 方向)
 l_stk:  ld b,a
@@ -388,10 +349,6 @@ l_stk:  ld b,a
         jp z,cur_up
         cp 5
         jp z,cur_down
-        cp 7
-        jp z,wait_dec
-        cp 3
-        jp z,wait_inc
         ret
 
 cur_up: ld a,(cur)
@@ -432,41 +389,6 @@ cur_move0:
         call draw_row
         ld a,(cur)
         jp draw_row
-
-wait_dec:
-        ld a,(wsec)
-        or a
-        ret z
-        dec a
-        jr wait_set
-wait_inc:
-        ld a,(wsec)
-        cp 30
-        ret nc
-        inc a
-wait_set:
-        ld (wsec),a
-        ld a,1
-        ld (wdirty),a
-        jp draw_status
-
-toggle_auto:
-        ld a,(cur)
-        call app_ptrs
-        push hl
-        ld de,auto_id
-        call streq
-        pop hl
-        jr nz,.set
-        xor a
-        ld (auto_id),a
-        jr .done
-.set:   ld de,auto_id
-        ld b,8
-        call strncpy
-.done:  call cat_save
-        call draw_list
-        jp draw_status
 
 ; ---------------------------------------------------------------- 画面
 draw_all:
@@ -700,82 +622,107 @@ draw_info:
         jp textr
 
 ; HL の KB (3 バイト) を (B, C) に右寄せ 10 桁で "123,456KB"
-kbat:   push bc
+kbat:   ld a,'K'
+        ld e,10
+        jr unitat
+; HL の MB (3 バイト) を (B, C) に右寄せ 8 桁で "3,776MB"
+mbat:   ld a,'M'
+        ld e,8
+unitat: push bc
+        push de
+        push af
         call ld24
         call fmt24
         ld hl,numbuf
         call strend
-        ld (hl),'K'
+        pop af
+        ld (hl),a
         inc hl
         ld (hl),'B'
         inc hl
         ld (hl),0
+        pop de
         pop bc
+        push de
         ld a,A_TXT
         call at
+        pop de
         ld hl,numbuf
-        ld b,10
+        ld b,e
         jp textr
 
-; 6 行目: 自動起動・待ち時間・アプリの数
+; 6 行目: アプリの数 (ESERAMair / SD カード / 全部) と SD カードの空き
+;  SD カードの空きは SD リンクが終わるときに書いた AIRDESK.SDC のもの (数えると数秒かかるので、ここでは数えない)
 draw_status:
+        call count_loc          ; -> B = ESERAMair、C = SD カード
+        push bc
         ld bc,2 * 256 + 6
         ld a,A_LBL
         call at
-        ld hl,s_auto
+        ld hl,s_eseram
         call text
-        ld bc,13 * 256 + 6
-        ld a,A_TXT
-        call at
-        call find_auto          ; -> A = 番号、Cy = なし
-        jr c,.none
-        push af
-        ld a,A_CLK
-        ld (tattr),a
-        ld a,G_STAR
+        ld a,':'
         call chr
-        ld a,' '
-        call chr
-        ld a,A_TXT
-        ld (tattr),a
-        pop af
-        call app_ptrs
-        call split
-        ld hl,namebuf
-        ld b,24
-        call textn
-        jr .w
-.none:  ld hl,s_none
-        ld b,26
-        call textn
-.w:     ld bc,42 * 256 + 6
+        pop bc
+        push bc
+        ld a,b
+        ld bc,12 * 256 + 6
+        call cntat
+        ld bc,19 * 256 + 6
         ld a,A_LBL
         call at
-        ld hl,s_wait
+        ld hl,s_sdc
         call text
-        ld a,(wsec)
-        call num8
-        ld bc,50 * 256 + 6
-        ld a,A_TXT
+        pop bc
+        ld a,c
+        ld bc,22 * 256 + 6
+        call cntat
+        ld bc,29 * 256 + 6
+        ld a,A_LBL
         call at
-        ld hl,numbuf
-        ld b,2
-        call textr
-        ld hl,s_sec
+        ld hl,s_sdcard
         call text
-        ld bc,58 * 256 + 6
+        ld a,(sdcok)
+        or a
+        jr nz,.cap
+        ld bc,36 * 256 + 6
         ld a,A_DIM
         call at
-        ld hl,s_lr
+        ld hl,s_sdnone
         call text
-        ld bc,66 * 256 + 6
+        jr .apps
+.cap:   ld bc,36 * 256 + 6
+        ld a,A_TXT
+        call at
+        ld hl,sdcdrv
+        call text
+        ld bc,39 * 256 + 6
+        ld a,A_LBL
+        call at
+        ld hl,s_free
+        call text
+        ld hl,sdfree
+        ld bc,41 * 256 + 6
+        call mbat
+        ld bc,50 * 256 + 6
+        ld a,A_LBL
+        call at
+        ld hl,s_total
+        call text
+        ld hl,sdtot
+        ld bc,55 * 256 + 6
+        call mbat
+.apps:  ld bc,66 * 256 + 6
         ld a,A_LBL
         call at
         ld hl,s_apps
         call text
         ld a,(napps)
-        call num8
         ld bc,72 * 256 + 6
+; A 個を (B, C) に右寄せ 3 桁で "  5 ｺ"
+cntat:  push bc
+        call num8
+        pop bc
         ld a,A_TXT
         call at
         ld hl,numbuf
@@ -784,29 +731,88 @@ draw_status:
         ld hl,s_ko
         jp text
 
-; 自動起動のアプリ -> A = 番号 (Cy = 0)、なければ Cy = 1
-find_auto:
-        ld a,(auto_id)
-        or a
-        scf
-        ret z
+; アプリの場所を数える -> B = ESERAMair (場所なし・W = 作業フォルダだけ SD)、C = SD カード (S・D)
+count_loc:
+        ld bc,0
         ld a,(napps)
         or a
-        scf
         ret z
-        ld b,a
-        ld c,0
+        ld e,0
 .l:     push bc
-        ld a,c
-        call app_ptrs
-        ld de,auto_id
-        call streq
+        push de
+        ld a,e
+        call loc_of
+        pop de
         pop bc
-        ld a,c
-        ret z                   ; Cy = 0 (streq の cp で Z のとき Cy = 0)
-        inc c
-        djnz .l
-        scf
+        jr z,.a
+        cp 'S'
+        jr z,.s
+        cp 'D'
+        jr z,.s
+.a:     inc b
+        jr .n
+.s:     inc c
+.n:     inc e
+        ld a,(napps)
+        cp e
+        jr nz,.l
+        ret
+
+; AIRDESK.SDC ("B: <空き MB> <全体 MB>") を読む -> sdcok / sdcdrv / sdfree / sdtot
+;  (変数はファイルに入らない場所にあるので、初めの値はここで書く)
+sdc_load:
+        xor a
+        ld (sdcok),a
+        ld (sdcdrv + 2),a
+        ld (sdfree + 2),a
+        ld (sdtot + 2),a
+        ld a,':'
+        ld (sdcdrv + 1),a
+        ld hl,n_sdc
+        call f_open
+        ret nz
+        ld de,sdcbuf
+        ld hl,SDCMAX
+        call f_read
+        push hl
+        call f_close
+        pop hl
+        ld de,sdcbuf
+        add hl,de
+        ld (hl),0
+        ld hl,sdcbuf
+        ld a,(hl)
+        cp 'A'
+        ret c
+        cp 'I'
+        ret nc
+        ld (sdcdrv),a
+        inc hl
+        ld a,(hl)
+        cp ':'
+        ret nz
+        inc hl
+        call .num
+        ret c
+        ld (sdfree),de
+        call .num
+        ret c
+        ld (sdtot),de
+        ld a,1
+        ld (sdcok),a
+        ret
+.num:   ld a,(hl)               ; 空白を飛ばして数字 -> DE (なければ Cy)
+        cp ' '
+        jr nz,.d
+        inc hl
+        jr .num
+.d:     sub '0'
+        ret c
+        cp 10
+        ccf
+        ret c
+        call atoi
+        or a                    ; atoi は区切りの字で Cy が立つことがあるので消す
         ret
 
 draw_list:
@@ -897,18 +903,7 @@ draw_row:
         call app_ptrs
         push hl
         push de
-        ; ★ (自動起動)
-        ld de,auto_id
-        call streq
-        jr nz,.icon
-        ld a,(rowy)
-        ld c,a
-        ld b,2
-        ld a,YELLOW * 16
-        call rowat
-        ld a,G_STAR
-        call chr
-.icon:  ; 場所で色と印を変える (ESERAMair = 今までどおり、SD カード = 緑の「SD」、SD カードの DSK = 黄の「DK」)
+        ; 場所で色と印を変える (ESERAMair = 今までどおり、SD カード = 緑の「SD」、SD カードの DSK = 黄の「DK」)
         ld a,(rowapp)
         call loc_of
         ld (rowk),a
@@ -2019,12 +2014,11 @@ atoi:   ld de,0
 
 ; ---------------------------------------------------------------- AIRDESK.CAT
 ; PC が書き直した AIRDESK.CAT を読み直して描き直す (LOAD の依頼。タイトルを変えたときなど)
-;  A キーなどで変えてまだ保存していない分は捨てる (PC の内容を正とする)
 cat_reload:
         xor a
         ld (reload),a
-        ld (wdirty),a
         call cat_load
+        call sdc_load
         ld a,(napps)
         ld b,a
         ld a,(cur)
@@ -2039,8 +2033,6 @@ cat_reload:
 cat_load:
         xor a
         ld (napps),a
-        ld (auto_id),a
-        ld (wsec),a
         ld hl,n_cat
         call f_open
         scf
@@ -2056,27 +2048,8 @@ cat_load:
         ld (hl),0
         ld hl,catbuf
         call getline            ; AIRDESK1
-        call getline            ; 自動起動の ID
-        push hl
-        ex de,hl
-        ld de,auto_id
-        ld b,8
-        call strncpy
-        pop hl
-        call getline            ; 待ち秒数
-        push hl
-        ex de,hl
-        call atoi
-        ld a,d
-        or a
-        ld a,e
-        jr z,.w
-        ld a,30
-.w:     cp 31
-        jr c,.w2
-        ld a,30
-.w2:    ld (wsec),a
-        pop hl
+        call getline            ; 2 行目 (前の版の自動起動の ID。使わない)
+        call getline            ; 3 行目 (前の版の待ち秒数。使わない)
 .app:   ld a,(hl)
         or a
         jr z,.done
@@ -2172,66 +2145,6 @@ getline:
 .eof:   ld (hl),0
         ret
 
-; 書く (自動起動・待ち秒数を変えたとき)
-cat_save:
-        ld hl,n_cat
-        call f_create
-        ret nz
-        ld hl,s_magic
-        call f_wstr
-        ld hl,auto_id
-        call f_wstr
-        ld hl,s_crlf
-        call f_wstr
-        ld a,(wsec)
-        call num8
-        ld hl,numbuf
-        call f_wstr
-        ld hl,s_crlf
-        call f_wstr
-        ld a,(napps)
-        or a
-        jr z,.e
-        ld b,a
-        ld c,0
-.l:     push bc
-        ld a,c
-        call app_ptrs
-        push de
-        ld de,wline
-        ld b,8
-        call strncpy
-        ld a,','
-        ld (de),a
-        inc de
-        pop hl
-        ld b,70
-        call strncpy
-        pop bc                  ; 場所の欄も残す (PC が書いたもの)
-        push bc
-        push de
-        ld a,c
-        call loc_of
-        pop de
-        jr z,.nl
-        ld a,','
-        ld (de),a
-        inc de
-        ld b,90
-        call strncpy
-.nl:    ex de,hl
-        ld (hl),13
-        inc hl
-        ld (hl),10
-        inc hl
-        ld (hl),0
-        ld hl,wline
-        call f_wstr
-        pop bc
-        inc c
-        djnz .l
-.e:     jp f_close
-
 ; ---------------------------------------------------------------- ファイル (FCB、Disk BASIC の BDOS)
 ; HL = 11 文字の名前 -> fcb
 f_name: push hl
@@ -2250,11 +2163,6 @@ f_open: call aq_flush           ; DOS2 の覚えを捨ててから (PC が書き
         ld de,fcb
         ld c,0Fh
         jr f_go
-f_create:
-        call aq_flush
-        call f_name
-        ld de,fcb
-        ld c,16h
 f_go:   call AQ_BDOS
         or a
         ret nz
@@ -2272,21 +2180,6 @@ f_read: push hl
         pop hl
         ld de,fcb
         ld c,27h
-        jp AQ_BDOS
-; HL の文字列 (0 で終わる) を書く
-f_wstr: push hl
-        call strlen
-        pop de
-        ld a,c
-        or a
-        ret z
-        push bc
-        ld c,1Ah
-        call AQ_BDOS
-        pop hl
-        ld h,0
-        ld de,fcb
-        ld c,26h
         jp AQ_BDOS
 f_close:
         ld de,fcb
@@ -3319,9 +3212,8 @@ tmask:  db 0,0,':',0,0,':',0,0,' ',0,0,'/',0,0,'/',0,0
 tpos:   db 0,5, 1,4, 3,3, 4,2, 6,1, 7,0, 12,10, 13,9, 15,8, 16,7   ; (文字の位置, レジスタ)
 
 n_cat:  db "AIRDESK CAT"
-s_magic: db "AIRDESK1", 13, 10, 0
-s_crlf: db 13, 10, 0
-s_title: db " << ERA Launcher V1.1 >> ", 0   ; 長さを変えたら上の 25 も直す
+n_sdc:  db "AIRDESK SDC"
+s_title: db " << ERA Launcher V1.2 >> ", 0   ; 長さを変えたら上の 25 も直す
 s_disk: db "ﾃﾞｨｽｸ", 0
 s_disk2: db "ﾃﾞｨｽｸ", 0
 s_used: db "ｼﾖｳ", 0
@@ -3331,11 +3223,9 @@ s_rate: db "ｼﾖｳﾘﾂ", 0
 s_nocap: db "(ﾖｳﾘｮｳｶﾞ ﾜｶﾘﾏｾﾝ)", 0
 s_drive: db "ﾄﾞﾗｲﾌﾞ", 0
 s_slot: db "ｽﾛｯﾄ", 0
-s_auto: db "ｼﾞﾄﾞｳｷﾄﾞｳ:", 0
-s_none: db "ﾅｼ", 0
-s_wait: db "ﾏﾁｼﾞｶﾝ:", 0
-s_sec:  db " ﾋﾞｮｳ", 0
-s_lr:   db "(", G_LEFT, G_RIGHT, ")", 0
+s_sdc:  db "SD:", 0
+s_sdcard: db "SDｶｰﾄﾞ", 0
+s_sdnone: db "(SD ﾘﾝｸ ﾉ ｱﾄﾃﾞ ﾃﾞﾏｽ)", 0
 s_apps: db "ｱﾌﾟﾘ:", 0
 s_ko:   db " ｺ", 0
 s_noapp1: db "ｱﾌﾟﾘｶﾞ ﾄｳﾛｸｻﾚﾃｲﾏｾﾝ", 0
@@ -3364,8 +3254,6 @@ s_id_frame: db "AIRFRAME", 0
 s_id_key: db "KEYCHK", 0
 keys:   db "RET", 0, " ｷﾄﾞｳ ", 0
         db G_UPA, G_DNA, 0, " ｾﾝﾀｸ ", 0
-        db "A", 0, " ｼﾞﾄﾞｳ ", 0
-        db G_LEFT, G_RIGHT, 0, " ﾏﾁｼﾞｶﾝ ", 0
         db "ESC", 0, " BASIC ", 0
         db "D", 0, " DOS ", 0
         db 0
@@ -3392,7 +3280,6 @@ s_a_cmd: db "COMMAND", 0
 launch: db 0
 reload: db 0
 ir:     db 0
-wdirty: db 0
 digit:  db 0
         align 4
 ctab:   ds 4, 0
@@ -3593,7 +3480,7 @@ diskname: ds 18
 drvstr: ds 70
 slotstr: ds 70
 linebuf: ds 90
-wline:  ds 176                  ; AIRDESK.CAT の 1 行 (ID 8 + タイトル 70 + 場所 90 + 区切り) も入る
+wline:  ds 48                   ; 時計の枠の機種とメモリ ("turboR 512KB")、AIRDESK.SDC を読む場所
 dtab:   ds MAXDRV * DRVSZ
 app_id: ds MAXAPP * 2
 app_ti: ds MAXAPP * 2
@@ -3606,7 +3493,6 @@ cur:    db 0
 oldcur: db 0
 top:    db 0
 napps:  db 0
-wsec:   db 0
 laststk: db 0
 lasttrig: db 0
 repcnt: db 0
@@ -3654,7 +3540,12 @@ sub:    db 0
 shown:  db 0
 dstp:   dw 0
 dcnt:   db 0
-auto_id: ds 9
+sdcok:  db 0
+sdcdrv: ds 3                    ; "B:"
+sdfree: ds 3
+sdtot:  ds 3
+SDCMAX  equ 40
+sdcbuf  equ wline
 tmpid:  ds 9
 runk:   db 0
 gbuf:   ds 64

@@ -118,7 +118,7 @@ public static class CoreTest
         var ab = c.GetFile("AIRDESK.BAS");
         Check(ab[ab.Length - 1] == 0x1A && ab[ab.Length - 2] == 10 && Array.Exists(ab, x => x >= 0xA6 && x <= 0xDF), "AIRDESK.BAS は MSX の文字コード + CRLF + 1Ah");
         Check(text("AIRDESK.BAS").Contains("BLOAD \"AIRDESK.BIN\",R") && c.GetFile("AIRDESK.BIN").Length == menuBin.Length, "メニュー本体 AIRDESK.BIN も書き込む");
-        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n3\r\n", "空のランチャー");
+        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n0\r\n", "空のランチャー (自動起動の行は空と 0)");
         c.PutFile("AUTOEXEC.BAS", Encoding.ASCII.GetBytes("10 BLOAD \"AIRFRAME.BIN\"\r\n"));
         Check(sh.BackupConflict() == "AirFrame", "BAK があるときはほかの AUTOEXEC.BAS を知らせる");
         Check(Throws(() => sh.Install(airdesk, autoexec, false)) != null, "そのままでは置き換えない");
@@ -140,7 +140,7 @@ public static class CoreTest
         sh.Install(airdesk, autoexec, false);
         Check(text("OLD.APP") == "10 BLOAD\"X.BIN\",R\r\n" + ret + "\x1A", "直した起動ファイルはそのまま");
         sh.Remove("OLD");
-        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n3\r\n" && c.GetFile("OLD.APP") == null, "外すと起動ファイルも消す");
+        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n0\r\n" && c.GetFile("OLD.APP") == null, "外すと起動ファイルも消す");
 
         string tmp = Path.Combine(Path.GetTempPath(), "airdesk-core-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(tmp, "proj\\build"));
@@ -157,13 +157,11 @@ public static class CoreTest
         Check((Throws(() => AppDef.FromIni(ini)) ?? "").Contains("全角"), "全角のタイトルは断る");
         Directory.Delete(tmp, true);
 
-        Console.WriteLine("--- 自動起動・外す");
-        sh.SetAuto("TEST1", 5);
-        Check(text("AIRDESK.CAT").StartsWith("AIRDESK1\r\nTEST1\r\n5\r\n"), "自動起動と待ち秒数");
-        Check(Throws(() => sh.SetAuto("NOPE", 3)) != null, "ランチャーにない ID は断る");
-        Check(Throws(() => sh.SetAuto("TEST1", 31)) != null, "待ち時間は 30 秒まで");
+        Console.WriteLine("--- 外す (自動起動は 2026-12-14 にやめた)");
+        c.PutFile("AIRDESK.CAT", Encoding.ASCII.GetBytes(text("AIRDESK.CAT").Replace("AIRDESK1\r\n\r\n0\r\n", "AIRDESK1\r\nTEST1\r\n5\r\n")));
+        Check(sh.Read().Find("TEST1") != null, "前の版の自動起動の行があっても読める");
         sh.Remove("TEST1");
-        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n5\r\n" && !sh.HasLauncher("TEST1"), "外すと自動起動も解除し、起動ファイルを消す");
+        Check(text("AIRDESK.CAT") == "AIRDESK1\r\n\r\n0\r\n" && !sh.HasLauncher("TEST1"), "外すと起動ファイルを消し、自動起動の行は空と 0 で書く: " + text("AIRDESK.CAT").Replace("\r\n", " / "));
 
         Console.WriteLine("--- ランチャーへの依頼 (MSX はランチャーのメニュー画面)");
         Check(new LauncherLink(c).Hold(3), "HOLD に答える");
@@ -191,14 +189,14 @@ public static class CoreTest
         var oc = sh.Read();
         oc.Apps.Insert(0, new ShelfApp { Id = "AIRPC", Title = "PCﾌｫﾙﾀﾞ" });
         oc.Apps.Add(new ShelfApp { Id = "TOOL", Title = "Tool" });
-        oc.Auto = "AIRPC";
+
         sh.Write(oc);
         foreach (var n in new[] { "AIRPC.BAS", "AIRPC.APP", "AIRRUN.BAS", "AIRFD.BIN", "AIRFS.LST", "AIRFS.CAC" }) c.PutFile(n, new byte[] { 1 });
         c.PutFile("HELLO.BAS", Encoding.ASCII.GetBytes("10 PRINT\r\n"));     // PC フォルダから送った写し (かもしれない)
         foreach (var n in new[] { "FDDLINK.BIN", "FDDLINK.APP", "DCPY.STS" }) c.PutFile(n, new byte[] { 1 });   // 前の版の FDD リンク
         string im = sh.Install(airdesk, autoexec, false);
         var nc = sh.Read();
-        Check(im.Contains("PCﾌｫﾙﾀﾞ") && nc.Find("AIRPC") == null && nc.Find("TOOL") != null && nc.Auto == "", "セットアップでランチャーから PCﾌｫﾙﾀﾞ を外す (自動起動も): " + im);
+        Check(im.Contains("PCﾌｫﾙﾀﾞ") && nc.Find("AIRPC") == null && nc.Find("TOOL") != null, "セットアップでランチャーから PCﾌｫﾙﾀﾞ を外す: " + im);
         Check(new[] { "AIRPC.BAS", "AIRPC.APP", "AIRRUN.BAS", "AIRFD.BIN", "AIRFS.LST", "AIRFS.CAC" }.All(n => c.GetFile(n) == null), "PCﾌｫﾙﾀﾞ のファイルを消す");
         Check(c.GetFile("HELLO.BAS") != null, "ほかのファイルは消さない");
         Check(im.Contains("FDD リンク") && new[] { "FDDLINK.BIN", "FDDLINK.APP", "DCPY.STS" }.All(n => c.GetFile(n) == null), "前の版の FDD リンクも消す: " + im);

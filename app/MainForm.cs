@@ -14,7 +14,7 @@ using System.Windows.Forms;
 public class MainForm : Form
 {
     public const string AppName = "ERA Launcher";
-    public const string AppVersion = "V1.1";
+    public const string AppVersion = "V1.2";
 
     readonly string dataDir;
     readonly Dictionary<string, string> settings = new Dictionary<string, string>();
@@ -25,7 +25,6 @@ public class MainForm : Form
     ToolStripStatusLabel status;
     TabControl tabs;
     ListView shelfList;
-    NumericUpDown waitBox;
     Label shelfNote;
     TextBox logBox;
     ProgressBar progress;
@@ -132,7 +131,6 @@ public class MainForm : Form
     {
         var page = new TabPage("ランチャー") { Padding = new Padding(8), UseVisualStyleBackColor = true };
         shelfList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, AllowDrop = true };
-        shelfList.Columns.Add("自動", 44, HorizontalAlignment.Center);
         shelfList.Columns.Add("ID", 90);
         shelfList.Columns.Add("タイトル (MSX のランチャーに出る名前)", 230);
         shelfList.Columns.Add("場所", 170);
@@ -158,16 +156,6 @@ public class MainForm : Form
         side.Controls.Add(MakeButton("SD カードへ移す…", (s, e) => SdMoveSelected()));
         side.Controls.Add(MakeButton("ESERAMair へ戻す…", (s, e) => SdBackSelected()));
         side.Controls.Add(MakeButton("SD 作業フォルダ…", (s, e) => SdWorkSelected()));
-        side.Controls.Add(MakeHeading("電源 ON での自動起動"));
-        side.Controls.Add(MakeButton("選んだアプリを自動起動", (s, e) => SetAuto(true)));
-        side.Controls.Add(MakeButton("自動起動しない", (s, e) => SetAuto(false)));
-        var waitRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
-        waitRow.Controls.Add(new Label { Text = "待ち時間", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
-        waitBox = new NumericUpDown { Minimum = 0, Maximum = 30, Value = 3, Width = 52 };
-        waitRow.Controls.Add(waitBox);
-        waitRow.Controls.Add(new Label { Text = "秒", AutoSize = true, Margin = new Padding(4, 6, 0, 0) });
-        side.Controls.Add(waitRow);
-        actionControls.Add(waitBox);
         side.Controls.Add(MakeHeading("MSX 側の準備"));
         side.Controls.Add(MakeButton("MSX をセットアップ…", (s, e) => Install()));
         side.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(190, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 6),
@@ -377,12 +365,11 @@ public class MainForm : Form
         shelfList.Items.Clear();
         if (cat != null)
         {
-            waitBox.Value = Math.Max(0, Math.Min(30, cat.Wait));
             foreach (var a in cat.Apps)
             {
                 string ini = IniFor(a.Id) ?? "";
                 if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (「選んだアプリを更新」で書き込んでください)";
-                var it = new ListViewItem(new[] { a.Id == cat.Auto ? "★" : "", a.Id, a.Title, LocText(a), ini }) { Tag = a.Id };
+                var it = new ListViewItem(new[] { a.Id, a.Title, LocText(a), ini }) { Tag = a.Id };
                 if (a.Kind == 'S') it.ForeColor = Color.SeaGreen;
                 else if (a.Kind == 'D') it.ForeColor = Color.DarkGoldenrod;
                 if (missing != null && missing.Contains(a.Id)) it.ForeColor = Color.Firebrick;
@@ -880,28 +867,11 @@ public class MainForm : Form
         }
     }
 
-    async void SetAuto(bool on)
-    {
-        string id = "";
-        if (on)
-        {
-            var ids = SelectedIds();
-            if (ids.Count != 1) { SetStatus("自動起動するアプリを一覧で 1 つ選んでください"); return; }
-            id = ids[0];
-        }
-        int wait = (int)waitBox.Value;
-        if (await RunOp("自動起動の設定", c => new Shelf(c).SetAuto(id, wait)))
-        {
-            Log(id.Length > 0 ? string.Format("電源 ON の {0} 秒後に {1} を自動起動します (その間に何かキーを押すとランチャー)。", wait, id) : "自動起動しません (電源 ON でランチャーが開きます)。");
-            RefreshShelf();
-        }
-    }
-
     async void Install()
     {
         if (MessageBox.Show(this,
             "MSX (ESERAMair) にランチャーを入れます。もう入っていれば、この ERA Launcher の版に新しくします。\n\n" +
-            "  AUTOEXEC.BAS … 電源 ON でランチャーを開く (自動起動するアプリがあればそれを開く)\n" +
+            "  AUTOEXEC.BAS … 電源 ON でランチャーを開く\n" +
             "  AIRDESK.BAS / AIRDESK.BIN … ランチャー\n" +
             "  AIRDESK.CAT … ランチャーに登録したアプリ (もうあればそのまま)\n\n" +
             "登録したアプリのファイルはそのままです。\n" +
@@ -936,7 +906,7 @@ public class MainForm : Form
             "【ランチャー】\n" +
             "1. 「MSX をセットアップ…」で ESERAMair にランチャーを入れます (はじめてのときと、ERA Launcher を新しくしたとき)\n" +
             "2. アプリ定義 (.ini) をドラッグ＆ドロップしてランチャーに登録します。ビルドし直したら、ダブルクリックか「選んだアプリを更新」で MSX に書き直します。「タイトルを変える…」(F2) で MSX に出る名前を変えられます\n" +
-            "3. MSX の電源を入れるとランチャーが開きます。自動起動するアプリと待ち時間も選べます\n" +
+            "3. MSX の電源を入れるとランチャーが開きます\n" +
             "4. MSX がランチャーのメニュー画面にいれば、「▶ MSX で起動」で PC からアプリを起動できます\n\n" +
             "【ESERAMair】\n" +
             "ESERAMair の使用量と、ランチャー・アプリのファイルを用途ごとに見られます。アプリのファイルを消せます。\n\n" +

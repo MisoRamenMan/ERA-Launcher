@@ -106,6 +106,8 @@ start:
         jp c,fatal
         call get_ip
         call get_free
+        ld a,1
+        ld (freeok),a
         call draw_head
         ; ---- 待ち受け
         ld b,0
@@ -222,6 +224,7 @@ chk_esc:
 
 ; ---------------------------------------------------------------- 終わる
 quit:
+        call sdc_save
         ld a,(conn)
         or a
         jr z,.q
@@ -230,6 +233,54 @@ quit:
         call tcall
 .q:     ld sp,(savesp)
         ret
+
+; 終わるとき、SD カードのドライブと空き・全体 (MB) を A:\AIRDESK.SDC に書く ("B: 3123 3776")。
+;  ランチャーが 6 行目に出す (ランチャーで数えると数秒かかるため)
+sdc_save:
+        ld a,(freeok)
+        or a
+        ret z
+        call lb_start
+        ld a,(sddrv)
+        add a,'A'
+        call lb_chr
+        ld a,':'
+        call lb_chr
+        ld a,' '
+        call lb_chr
+        ld hl,freekb
+        call lb_mbn
+        ld a,' '
+        call lb_chr
+        ld hl,totkb
+        call lb_mbn
+        ld a,13
+        call lb_chr
+        ld a,10
+        call lb_chr
+        call aq_flush
+        ld de,s_sdcfile
+        xor a
+        ld b,0
+        ld c,_CREATE
+        call BDOS
+        or a
+        ret nz
+        ld a,b
+        ld (fh),a
+        ld hl,(lbp)
+        ld de,tline
+        or a
+        sbc hl,de
+        ld a,(fh)
+        ld b,a
+        ld c,_WRITE
+        call BDOS
+        ld a,(fh)
+        ld b,a
+        ld c,_CLOSE
+        call BDOS
+        jp aq_flush
 
 ; 続けられないとき: HL = 理由。キーか PC からの QUIT で終わる
 fatal:
@@ -243,9 +294,9 @@ fatal:
         jr nz,.k
         call aq_tick
         jr nc,.w
-        jr quit
+        jp quit
 .k:     call CHGET
-        jr quit
+        jp quit
 
 ; ---------------------------------------------------------------- 依頼を受け取る
 serve:
@@ -1626,7 +1677,11 @@ lb_u32: ld de,(lbp)
         ld (lbp),de
         ret
 ; HL の KB を MB で ("1,812MB" ではなく "1812MB")
-lb_mb:  ld de,tmp32
+lb_mb:  call lb_mbn
+        ld hl,s_mb
+        jp lb_str
+; HL の KB を MB の数だけで ("1812")
+lb_mbn: ld de,tmp32
         ld bc,4
         ldir
         ld b,10
@@ -1640,9 +1695,7 @@ lb_mb:  ld de,tmp32
         rr (hl)
         djnz .s
         ld hl,tmp32
-        call lb_u32
-        ld hl,s_mb
-        jp lb_str
+        jp lb_u32
 
 ; HL の 4 バイトの数 (下位から) -> DE に 10 進の文字列 (DE は最後の 0 を指す)
 u32dec:
@@ -1850,6 +1903,7 @@ s_l_mkdir:  db "ﾌｫﾙﾀﾞ ", 0
 s_l_cut:    db "ｷﾚﾀ  ", 0
 s_l_wfail:  db "ｼｯﾊﾟｲ ", 0
 s_c_hello:  db "HELLO", 0
+s_sdcfile:  db "A:", 5Ch, "AIRDESK.SDC", 0
 s_c_list:   db "LIST", 0
 s_c_put:    db "PUT", 0
 s_c_del:    db "DEL", 0
@@ -1908,6 +1962,7 @@ idlecnt:    dw 0
 lbp:        dw 0
 putrem:     ds 4
 puttot:     ds 4
+freeok:     db 0
 freekb:     ds 4
 totkb:      ds 4
 tmp32:      ds 4

@@ -218,9 +218,14 @@ public static class SdEmu
         dirs.Remove("B:\\DSK");
 
         // ---- QUIT
+        var hello = Ask("HELLO")[0].Split(' ');
+        files.Remove("A:\\AIRDESK.SDC");
         Check(Ask("QUIT")[0] == "BYE", "QUIT -> BYE");
         RunUntil(() => exited);
         Check(exited, "QUIT で BASIC に戻る");
+        string sdc = files.ContainsKey("A:\\AIRDESK.SDC") ? Encoding.ASCII.GetString(files["A:\\AIRDESK.SDC"]) : "(なし)";
+        Check(sdc == "B: " + (long.Parse(hello[3]) >> 10) + " " + (long.Parse(hello[4]) >> 10) + "\r\n" && handles.Count == 0,
+              "終わるとき A:\\AIRDESK.SDC に SD カードのドライブと空き・全体 (MB) を書く (ランチャーの 6 行目): " + sdc.Trim());
         Check(highWrites == 0, "D600h-EEFFh には書かない" + (highWrites > 0 ? " (" + highAddr.ToString("X4") + ")" : ""));
         Check(gdrvrCalls == 0, "_GDRVR は呼ばない");
 
@@ -230,6 +235,8 @@ public static class SdEmu
         keys.Enqueue(0x1B);
         Run(10);
         Check(exited && state == 0, "ESC で終わる (待ち受けも捨てる)");
+
+        Check(files.ContainsKey("A:\\AIRDESK.SDC"), "ESC で終わっても AIRDESK.SDC を書く");
 
         // ---- PC からの QUIT (AIRDESK.REQ)
         Boot(true);
@@ -250,6 +257,7 @@ public static class SdEmu
         keys.Enqueue((byte)' ');
         Run(5);
         Check(exited, "キーで終わる");
+        Check(!files.ContainsKey("A:\\AIRDESK.SDC"), "空きを数える前に終わったら AIRDESK.SDC は書かない");
     }
 
     // ---------------------------------------------------------------- PC の SdLink と本物の TCP (127.0.0.1) でつなぐ

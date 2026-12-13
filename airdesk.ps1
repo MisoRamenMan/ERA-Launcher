@@ -1,10 +1,9 @@
 ﻿<#
-  ERA Launcher (仮) — ESERAMair のランチャーと自動起動を PC から操作する
+  ERA Launcher (仮) — ESERAMair のランチャーを PC から操作する
 
   使い方:
     .\airdesk.ps1 install                 AUTOEXEC.BAS をランチャーにする (一度だけ)
     .\airdesk.ps1 add apps\airframe.ini   アプリを登録・最新版を書き込む (何度でも。複数指定可)
-    .\airdesk.ps1 auto AIRFRAME [-Wait 3] 電源 ON で自動起動するアプリ (off で自動起動しない)
     .\airdesk.ps1 remove AIRFRAME         ランチャーから外す (アプリのファイルは残す)
     .\airdesk.ps1 list                    ランチャーの中身を表示
 
@@ -18,7 +17,6 @@ param(
     [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Items,
     [string]$HostName = $(if ($env:AIRDESK_HOST) { $env:AIRDESK_HOST } else { 'eseram.local' }),
     [int]$Port = 8080,
-    [int]$Wait = -1,
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -118,7 +116,7 @@ function ConvertTo-MsxBasic([string]$Text, [string]$What) {
 }
 
 # ---- ランチャー (AIRDESK.CAT) ----
-#  1 行目 AIRDESK1 / 2 行目 自動起動するアプリの ID (空 = しない) / 3 行目 待ち秒数 / 4 行目から "ID,タイトル"
+#  1 行目 AIRDESK1 / 2・3 行目 前の版の自動起動 (2026-12-14 にやめた。読み飛ばす) / 4 行目から "ID,タイトル" か "ID,タイトル,場所" (場所は ERALauncher.exe の SD カードのアプリ)
 function Read-Catalog {
     $b = Get-EseramFile $catName
     if ($null -eq $b) { return $null }
@@ -129,12 +127,17 @@ function Read-Catalog {
     foreach ($l in $lines[3..($lines.Count)]) {
         if (-not $l) { continue }
         $p = $l.IndexOf(',')
-        if ($p -gt 0) { [void]$apps.Add([pscustomobject]@{ Id = $l.Substring(0, $p); Title = $l.Substring($p + 1) }) }
+        if ($p -le 0) { continue }
+        $rest = $l.Substring($p + 1)
+        $loc = ''
+        # 最後の "," のあとが "S<パス>" "D<パス>" "W<パス>" (B:\... など) なら場所 (ここで登録したタイトルには "," があることがある)
+        if ($rest -match '^(.*),([SDW][A-Za-z]:\\.*)$') { $rest = $Matches[1]; $loc = $Matches[2].Trim() }
+        [void]$apps.Add([pscustomobject]@{ Id = $l.Substring(0, $p); Title = $rest; Loc = $loc })
     }
-    [pscustomobject]@{ Auto = $lines[1].Trim(); Wait = [int]("0" + $lines[2].Trim()); Apps = $apps }
+    [pscustomobject]@{ Apps = $apps }
 }
 function Write-Catalog($Cat) {
-    $lines = @($catMagic, $Cat.Auto, [string]$Cat.Wait) + @($Cat.Apps | ForEach-Object { "$($_.Id),$($_.Title)" })
+    $lines = @($catMagic, '', '0') + @($Cat.Apps | ForEach-Object { "$($_.Id),$($_.Title)" + $(if ($_.Loc) { ",$($_.Loc)" } else { '' }) })
     Send-EseramFile $catName (ConvertTo-MsxBytes (($lines -join "`r`n") + "`r`n") $catName)
 }
 function Get-InstalledCatalog {
@@ -170,7 +173,7 @@ function Read-AppIni([string]$Path) {
             if (-not (Test-Path $fp)) { throw "$fp がありません (先にそのアプリをビルドしてください)" }
             $n = [IO.Path]::GetFileName($fp).ToUpper()
             if ($n -notmatch '^[A-Z0-9_\-]{1,8}(\.[A-Z0-9_\-]{1,3})?$') { throw "MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください: $n" }
-            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.BIN', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', $catName, "$id.APP") { throw "$n は ERA Launcher が使う名前なので書き込めません" }
+            if ($n -in 'AUTOEXEC.BAS', 'AIRDESK.BAS', 'AIRDESK.BIN', 'AIRDESK.MEM', 'AIRDESK.REQ', 'AIRDESK.STS', 'AIRDESK.SDC', $catName, "$id.APP") { throw "$n は ERA Launcher が使う名前なので書き込めません" }
             $files += [pscustomobject]@{ Name = $n; Path = $fp }
         }
     }
@@ -218,7 +221,7 @@ switch ($Command.ToLower()) {
         Send-EseramFile 'AIRDESK.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AIRDESK.BAS') 'src\AIRDESK.BAS')
         Send-EseramFile 'AUTOEXEC.BAS' (ConvertTo-MsxBasic (Read-SourceBasic 'AUTOEXEC.BAS') 'src\AUTOEXEC.BAS')
         $cat = Read-Catalog
-        if ($null -eq $cat) { Write-Catalog ([pscustomobject]@{ Auto = ''; Wait = 3; Apps = @() }) }
+        if ($null -eq $cat) { Write-Catalog ([pscustomobject]@{ Apps = @() }) }
         else {
             # 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
             foreach ($a in @($cat.Apps)) {
@@ -235,7 +238,6 @@ switch ($Command.ToLower()) {
             $keep = New-Object Collections.ArrayList
             foreach ($a in $cat.Apps) { if ($a.Id -ne 'AIRPC') { [void]$keep.Add($a) } }
             $cat.Apps = $keep
-            if ($cat.Auto -eq 'AIRPC') { $cat.Auto = '' }
             Write-Catalog $cat
             Write-Host '前の版の PCﾌｫﾙﾀﾞ をランチャーから外しました。'
         }
@@ -254,6 +256,11 @@ switch ($Command.ToLower()) {
         $apps = @($paths | ForEach-Object { Read-AppIni $_ })
         Write-Caution
         $cat = Get-InstalledCatalog
+        # SD カードに置いたアプリ (場所の欄があるもの) は、ここで書くと ESERAMair に戻ってしまうので断る
+        foreach ($a in $apps) {
+            $e = $cat.Apps | Where-Object { $_.Id -eq $a.Id }
+            if ($e -and $e.Loc) { throw "$($a.Id) は SD カードに置いたアプリです。ERALauncher.exe で更新してください" }
+        }
         # 空き容量 (容量不足の書き込みでも Pico が止まるので、先に確かめる)
         $need = 0
         foreach ($a in $apps) { foreach ($f in $a.Files) { $need += (Get-Item $f.Path).Length - (Get-EseramSize $f.Name) } }
@@ -265,8 +272,8 @@ switch ($Command.ToLower()) {
             Send-EseramFile "$($a.Id).APP" (New-Launcher $a)
             $e = $cat.Apps | Where-Object { $_.Id -eq $a.Id }
             # hidden=1 (PC から起動するだけのもの) はランチャーの一覧に出さない
-            if ($a.Hidden) { if ($e) { $cat.Apps.Remove($e); if ($cat.Auto -eq $a.Id) { $cat.Auto = '' } } }
-            elseif ($e) { $e.Title = $a.Title } else { [void]$cat.Apps.Add([pscustomobject]@{ Id = $a.Id; Title = $a.Title }) }
+            if ($a.Hidden) { if ($e) { $cat.Apps.Remove($e) } }
+            elseif ($e) { $e.Title = $a.Title } else { [void]$cat.Apps.Add([pscustomobject]@{ Id = $a.Id; Title = $a.Title; Loc = '' }) }
         }
         Write-Catalog $cat
         Write-Host '登録しました。MSX のランチャーを開き直すと一覧に出ます。' -ForegroundColor Green
@@ -279,24 +286,10 @@ switch ($Command.ToLower()) {
             $e = $cat.Apps | Where-Object { $_.Id -eq $id }
             if (-not $e) { throw "$id はランチャーにありません" }
             $cat.Apps.Remove($e)
-            if ($cat.Auto -eq $id) { $cat.Auto = '' }
             Remove-EseramFile "$id.APP"
             Write-Host "$id をランチャーから外しました (アプリのファイルは残しています)。"
         }
         Write-Catalog $cat
-    }
-    'auto' {
-        $cat = Get-InstalledCatalog
-        if ($Items) {
-            $id = $Items[0].ToUpper()
-            if ($id -eq 'OFF') { $cat.Auto = '' }
-            elseif (-not ($cat.Apps | Where-Object { $_.Id -eq $id })) { throw "$id はランチャーにありません (.\airdesk.ps1 list で確かめてください)" }
-            else { $cat.Auto = $id }
-        }
-        if ($Wait -ge 0) { if ($Wait -gt 30) { throw '-Wait は 0〜30 秒にしてください' }; $cat.Wait = $Wait }
-        Write-Catalog $cat
-        if ($cat.Auto) { Write-Host "電源 ON の $($cat.Wait) 秒後に $($cat.Auto) を自動起動します (その間に何かキーを押すとランチャー)。" }
-        else { Write-Host '自動起動しません (電源 ON でランチャーが開きます)。' }
     }
     'list' {
         $cat = Get-InstalledCatalog
@@ -304,13 +297,12 @@ switch ($Command.ToLower()) {
         if (-not (Test-OurAutoexec $ae)) {
             Write-Warning "AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。.\airdesk.ps1 install で戻せます"
         }
-        Write-Host ("自動起動: " + $(if ($cat.Auto) { "$($cat.Auto) ($($cat.Wait) 秒後)" } else { 'しない' }))
         if ($cat.Apps.Count -eq 0) { Write-Host '(アプリは登録されていません)' }
         foreach ($a in $cat.Apps) {
-            $mark = if ($a.Id -eq $cat.Auto) { '*' } else { ' ' }
+            $mark = if ($a.Loc) { 'SD' } else { 'A:' }
             $ok = if ($null -ne (Get-EseramFile "$($a.Id).APP")) { '' } else { '  ← 起動ファイルがありません (add し直してください)' }
-            Write-Host ("{0} {1,-8} {2}{3}" -f $mark, $a.Id, $a.Title, $ok)
+            Write-Host ("{0} {1,-8} {2}{3}{4}" -f $mark, $a.Id, $a.Title, $(if ($a.Loc) { "  ($($a.Loc.Substring(1)))" } else { '' }), $ok)
         }
     }
-    default { throw "知らないコマンドです: $Command (install / add / auto / remove / list)" }
+    default { throw "知らないコマンドです: $Command (install / add / remove / list)" }
 }
