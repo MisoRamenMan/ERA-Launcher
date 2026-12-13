@@ -33,6 +33,8 @@ public static class LaunchEmu
     static int sccMode, sccWrites;
     static int highWrites, highAddr;   // D680h-EEFFh への書き込み (EF00h- はエミュレータが呼び出し元のスタックに使う。SD Mapper を挿すとメモリの上限が D811h まで下がる)
     static int gdrvrCalls;             // _GDRVR を呼んだ回数 (0 のはず)
+    static bool dos2;                  // true: MSX-DOS2 で動いている (SD Mapper を挿したとき)。false なら _FLUSH を呼んだら失敗
+    static List<int> bdosLog = new List<int>();   // 呼ばれた BDOS の番号 (順番)
     static int topWrites;              // BFF0h-BFF1h (AIRDESK.BAS が置いたメモリの上限) への書き込み
 
     static int[] sccBank;
@@ -152,6 +154,17 @@ public static class LaunchEmu
         Check(Mem(0x9002) == 1 && Str(0x9003) == "AIRFRAME" && Str(0x900C) == "AirFrame  ｲﾗｽﾄ ﾋﾞｭｰﾜ", "起動するアプリを 9002h-に置く");
         Check(pal[4] == 0x117, "パレットを元に戻す");
 
+        // ---- 一覧にない隠れたアプリ (SDLINK) を RUNX で起動する
+        Boot(Cat("", 0, Apps));
+        Run(60);
+        Req(12, "RUNX SDLINK");
+        Check(Sts() == "AIRDESK 12 OK" && exited, "RUNX で一覧にないアプリを起動: " + Sts());
+        Check(Mem(0x9002) == 1 && Str(0x9003) == "SDLINK" && Str(0x900C) == "SDLINK", "RUNX: ID をタイトルにも置く");
+        Boot(Cat("", 0, Apps));
+        Run(60);
+        Req(13, "RUNX");
+        Check(Sts() == "AIRDESK 13 NOAPP" && !exited, "RUNX に ID がなければ NOAPP");
+
         // ---- 起動したときに残っていた依頼は実行しない、ESC で BASIC
         Boot(Cat("AIRFRAME", 3, Apps));
         PutReq(3, "RUN DRIVES");
@@ -190,6 +203,22 @@ public static class LaunchEmu
         Check(highWrites == 0, "D680h より上のメモリには書かない (SD Mapper で上限が D811h になっても動く): " + highWrites + (highWrites > 0 ? " 回、最後は " + highAddr.ToString("X4") + "h" : ""));
         Check(topWrites == 0, "BFF0h-BFF1h (BASIC に返すメモリの上限) は書き換えない: " + topWrites);
         Check(gdrvrCalls == 0, "_GDRVR は呼ばない (SD Mapper のドライバを問い合わせるとリセットする): " + gdrvrCalls);
+
+        // ---- DOS2 (SD Mapper) では、ファイルの読み書きの前後で DOS2 の覚えを捨てる (_FLUSH)
+        dos2 = true;
+        bdosLog.Clear();
+        Boot(Cat("", 0, Apps));
+        Run(60);
+        int open = bdosLog.IndexOf(0x0F);
+        Check(open > 0 && bdosLog.Take(open).Contains(0x5F), "DOS2: AIRDESK.CAT を開く前に _FLUSH");
+        bdosLog.Clear();
+        Req(60, "LOAD");
+        Check(Sts() == "AIRDESK 60 OK", "DOS2: 依頼に答える: " + Sts());
+        int o2 = bdosLog.IndexOf(0x0F), c2 = bdosLog.LastIndexOf(0x10);
+        Check(o2 > 0 && bdosLog[o2 - 1] == 0x5F, "DOS2: AIRDESK.REQ を開く直前に _FLUSH");
+        Check(c2 >= 0 && c2 + 1 < bdosLog.Count && bdosLog[c2 + 1] == 0x5F, "DOS2: AIRDESK.STS を閉じた直後に _FLUSH");
+        Check(bdosLog.Count(x => x == 0x6F) == 0, "DOS のバージョンは 1 回だけ調べる (起動のとき)");
+        dos2 = false;
     }
 
 
@@ -420,6 +449,7 @@ public static class LaunchEmu
     static void Bdos()
     {
         int fcb = cpu.DE;
+        bdosLog.Add(cpu.C);
         switch (cpu.C)
         {
             case 0x0F:
@@ -470,6 +500,12 @@ public static class LaunchEmu
                     else cpu.A = 0xB6;
                     break;
                 }
+            case 0x6F: if (dos2) { cpu.A = 0; cpu.B = 2; cpu.C = 0x31; } else cpu.A = 0; break;   // _DOSVER (DOS1 では B はそのまま)
+            case 0x5F:                                      // _FLUSH: DOS2 だけ。すべてのドライブを書き出して捨てる
+                if (!dos2) throw new Exception("DOS1 なのに _FLUSH");
+                if (cpu.B != 0xFF || cpu.D != 0xFF) throw new Exception(string.Format("_FLUSH B={0:X2} D={1:X2}", cpu.B, cpu.D));
+                cpu.A = 0;
+                break;
             case 0x79:                                      // _GDLI: A: = ESERAMair、B: = FDD
                 {
                     int hl = cpu.HL;

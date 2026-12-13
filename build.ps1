@@ -1,4 +1,4 @@
-﻿# ビルド: build\DRIVES.BIN (ドライブ確認ツール), build\ERALauncher.exe (Windows アプリ)
+﻿# ビルド: build\DRIVES.BIN (ドライブ確認ツール), build\SDLINK.BIN (SD リンク), build\ERALauncher.exe (Windows アプリ)
 #  ソースの文字列に書いた半角カナは、MSX の文字コード (Shift_JIS の 1 バイト文字と同じ) に変換してからアセンブルする
 #  -Test を付けると、続けてテスト (tests\run-tests.ps1) も実行する
 param([switch]$Test)
@@ -16,7 +16,7 @@ foreach ($inc in Get-ChildItem src\*.inc) {
     [IO.File]::WriteAllBytes((Join-Path $PSScriptRoot "build\$($inc.Name)"), $sjis.GetBytes($text))
 }
 
-foreach ($name in 'drives', 'airdesk') {
+foreach ($name in 'drives', 'airdesk', 'sdlink') {
     $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "src\$name.asm"), [Text.Encoding]::UTF8)
     # 文字列 ("...") の中に全角文字があったら止める (MSX では 1 バイトずつ表示するため)
     $n = 0
@@ -42,11 +42,11 @@ if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framewo
 $icon = if (Test-Path app\ERALauncher.ico) { '/win32icon:app\ERALauncher.ico' } else { $null }
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /out:build\ERALauncher.exe $icon `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll `
-    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\AIRDESK.BIN,AIRDESK.BIN `
+    /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\AIRDESK.BIN,AIRDESK.BIN /resource:build\SDLINK.BIN,SDLINK.BIN `
     app\MainForm.cs app\AirDeskCore.cs
 if ($LASTEXITCODE -ne 0) { throw "ERALauncher.exe build failed ($LASTEXITCODE)" }
 
-foreach ($f in 'DRIVES.BIN', 'AIRDESK.BIN', 'ERALauncher.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
+foreach ($f in 'DRIVES.BIN', 'AIRDESK.BIN', 'SDLINK.BIN', 'ERALauncher.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }
 
 if ($Test) {
     & (Join-Path $PSScriptRoot 'tests\run-tests.ps1')

@@ -14,6 +14,10 @@
 ;                           jp   c,終わる    ; Cy=1: QUIT が来た (返事は書いてある)
 ;  ファイルは BDOS (F37Dh, Disk BASIC から呼べる口) で読み書きする。DTA を書き換え、
 ;  A BC DE HL を壊す。ファイルがない・読めないときは何もしない。
+;  MSX-DOS2 で動いているとき (SD Mapper などでメモリが増えると Nextor は DOS2 になる) は、読み書きの前後に
+;  DOS2 が覚えている FAT やフォルダを捨てる (aq_flush)。ESERAMair のディスクは PC からも書き換わるので、
+;  古い覚えのまま書くと、PC が書いたファイルを壊すことがある (2026-12-13 に AUTOEXEC.BAS が読めなくなった)。
+;  ほかのファイルを読み書きするアプリも、ESERAMair のディスクなら前後で call aq_flush するとよい。
 ; ===========================================================================
 
 AQ_BDOS     equ 0F37Dh
@@ -24,6 +28,8 @@ AQ_SETDTA   equ 1Ah
 AQ_WRBLK    equ 26h
 AQ_RDBLK    equ 27h
 AQ_FRAMES   equ 120
+AQ_DOSVER   equ 6Fh
+AQ_FLUSH    equ 5Fh
 AQ_REQMAX   equ 63
 
 aq_init:
@@ -185,6 +191,7 @@ aq_strcpy:
 ; HL = 返事 -> AIRDESK.STS に "AIRDESK <番号> <返事>" CR LF
 aq_answer:
         push    hl
+        call    aq_flush
         ld      hl,aq_s_magic
         ld      de,aq_buf
         call    aq_strcpy
@@ -219,10 +226,12 @@ aq_answer:
         call    AQ_BDOS
         ld      de,aq_fcbuf
         ld      c,AQ_CLOSE
-        jp      AQ_BDOS
+        call    AQ_BDOS
+        jp      aq_flush
 
 ; AIRDESK.REQ を aq_buf へ (0 で終わる) -> Cy=読めない
 aq_read:
+        call    aq_flush
         ld      hl,aq_n_req
         call    aq_fcb
         ld      c,AQ_OPEN
@@ -249,6 +258,31 @@ aq_read:
         add     hl,de
         ld      (hl),0
         or      a
+        ret
+
+; DOS2 なら、覚えている FAT・フォルダ・中身を書き出してから捨てる (_FLUSH B=FFh すべてのドライブ, D=FFh 捨てる)。
+;  DOS1 では何もしない (DOS1 は覚えておかない)。A BC DE を壊す
+aq_flush:
+        ld      a,(aq_dos)
+        or      a
+        jr      nz,.k
+        ld      b,0             ; DOS1 では B が変わらない
+        ld      c,AQ_DOSVER
+        call    AQ_BDOS
+        ld      a,b
+        cp      2
+        ld      a,1
+        jr      c,.s
+        inc     a
+.s:     ld      (aq_dos),a
+.k:     cp      2
+        ret     nz
+        push    hl
+        ld      b,0FFh
+        ld      d,0FFh
+        ld      c,AQ_FLUSH
+        call    AQ_BDOS
+        pop     hl
         ret
 
 ; HL = 11 文字のファイル名 -> FCB を作り、DE = FCB
@@ -286,6 +320,7 @@ aq_s_quit:  db "QUIT", 0
 aq_s_hold:  db "HOLD", 0
 aq_s_busy:  db "BUSY", 0
 aq_s_ok:    db "OK", 0
+aq_dos:     db 0                ; 0 = まだ調べていない、1 = DOS1、2 = DOS2
 aq_boot:    db 0
 aq_first:   db 0
 aq_cnt:     db 0

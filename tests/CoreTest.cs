@@ -76,6 +76,24 @@ public static class CoreTest
         b = null;
         err = Throws(() => b = c.GetFile("AUTOEXEC.BAS"));
         Check(err != null && err.Contains("途中で切れ") && b == null && hits.Count == c.TransientTries, "ずっと切れるなら、切れた中身は返さずに知らせる (" + hits.Count + " 回): " + err);
+        bool broken = true;
+        err = Throws(() => b = new Shelf(c).ReadAutoexec(out broken));
+        Check(err != null && !broken, "途中まで届くなら、AUTOEXEC.BAS が壊れているとは言わない (Wi-Fi のせいかもしれない)");
+        l.Stop();
+
+        // 一覧には大きさがあるのに、何回読んでも中身が 0 バイト = ESERAMair の中で壊れている
+        hits.Clear();
+        port = FlakyServer(n => 0, 1175, out l, hits);
+        c = new EseramClient("localhost:" + port) { TransientRetryMs = 10, TimeoutMs = 5000 };
+        b = new byte[1];
+        err = Throws(() => b = new Shelf(c).ReadAutoexec(out broken));
+        Check(err == null && broken && b == null, "何回読んでも 0 バイトなら、AUTOEXEC.BAS は壊れている: " + err);
+        string conflict = "x";
+        err = Throws(() => conflict = new Shelf(c).BackupConflict());
+        Check(err == null && conflict == null, "壊れた AUTOEXEC.BAS ではセットアップの確認が止まらない: " + err);
+        bool ours = true;
+        err = Throws(() => ours = new Shelf(c).AutoexecIsOurs(out broken));
+        Check(err == null && !ours && broken, "接続確認でも、止まらずに壊れていると知らせる: " + err);
         l.Stop();
     }
 

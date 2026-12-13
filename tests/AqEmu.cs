@@ -32,6 +32,7 @@ public static class AqEmu
         if (!ok) fail++;
     }
 
+    static int flushes;
     static void Boot()
     {
         cpu = new Z80();
@@ -184,6 +185,11 @@ public static class AqEmu
                     cpu.A = 0;
                     break;
                 }
+            case 0x6F: cpu.A = 0; cpu.B = 2; cpu.C = 0x31; break;   // _DOSVER: DOS2 (SD Mapper を挿したとき)
+            case 0x5F:                                              // _FLUSH (すべてのドライブを書き出して捨てる)
+                if (cpu.B != 0xFF || cpu.D != 0xFF) throw new Exception(string.Format("_FLUSH B={0:X2} D={1:X2}", cpu.B, cpu.D));
+                flushes++; cpu.A = 0;
+                break;
             case 0x78:                                              // _GDRVR: 使わない
                 {
                     throw new Exception("_GDRVR は使わないはず (SD Mapper のドライバを問い合わせると実機がリセットする)");
@@ -282,6 +288,7 @@ public static class AqEmu
         Check(!exited, "空白が多くても HOLD を読む (2 秒)");
         Run(300);
         Check(exited && sts() == "AIRDESK 10 OK\r\n", "HOLD 2 秒のあと QUIT で終わる: " + sts());
+        Check(flushes > 0, "DOS2 では AIRDESK.REQ / STS の読み書きの前後に _FLUSH: " + flushes);
         if (fail > 0) { Console.WriteLine(fail + " 件失敗"); return 1; }
         Console.WriteLine("all passed");
         return 0;

@@ -48,7 +48,7 @@ public class MainForm : Form
         BuildUi();
         string host;
         hostBox.Text = settings.TryGetValue("host", out host) && host.Trim().Length > 0 ? host : "eseram.local";
-        FormClosing += (s, e) => SaveSettings();
+        FormClosing += (s, e) => { SaveSettings(); if (sd != null) { try { sd.Quit(); } catch { } } };
     }
 
     // ---------------------------------------------------------------- 画面
@@ -90,8 +90,16 @@ public class MainForm : Form
 
         tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(14, 5) };
         tabs.TabPages.Add(BuildShelfTab());
+        tabs.TabPages.Add(BuildSdTab());
         tabs.TabPages.Add(BuildEseramTab());
-        tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == eseramPage) RefreshEseram(true); };
+        tabs.SelectedIndexChanged += async (s, e) =>
+        {
+            if (tabs.SelectedTab == eseramPage) RefreshEseram(true);
+            // SD カードタブ: MSX で SD リンクが動いていればつなぐ (起動はしない)。
+            //  ほかのタブに移ったら切る (つないでいる間、MSX の SD リンクは PC からの依頼 (AIRDESK.REQ) を見ないため)
+            if (tabs.SelectedTab == sdPage) { if (sd == null) await SdRunTask("SD リンクを探す", null, false, true); }
+            else if (sd != null && !busy) { sd.Dispose(); sd = null; SdShow(null); }
+        };
 
         // 下: 進み具合と記録
         var bottom = new Panel { Dock = DockStyle.Bottom, Height = 150, Padding = new Padding(8, 4, 8, 6) };
@@ -333,7 +341,7 @@ public class MainForm : Form
     // syncClock: ランチャーの右上の時計も PC の時刻に合わせる (起動時と「接続確認」だけ。メニュー画面でないと 3 秒待つため)
     async void RefreshShelf(bool quiet = false, bool syncClock = false)
     {
-        Catalog cat = null; bool ours = false; long free = 0; bool timeSet = false; string ip = null;
+        Catalog cat = null; bool ours = false, broken = false; long free = 0; bool timeSet = false; string ip = null;
         var missing = new HashSet<string>();
         bool ok = await RunOp("接続確認", c =>
         {
@@ -341,7 +349,7 @@ public class MainForm : Form
             ip = c.HostIp();
             var sh = new Shelf(c);
             cat = sh.Read();
-            ours = sh.AutoexecIsOurs();
+            ours = sh.AutoexecIsOurs(out broken);
             if (cat != null) foreach (var a in cat.Apps) if (!sh.HasLauncher(a.Id)) missing.Add(a.Id);
             if (syncClock && cat != null && ours) try { timeSet = new LauncherLink(c).SetTime(); } catch { }
         }, quiet);
@@ -352,6 +360,7 @@ public class MainForm : Form
         ShowShelf(cat, missing);
         if (timeSet) Log("MSX の時計を " + DateTime.Now.ToString("HH:mm") + " に合わせました");
         if (cat == null) SetStatus("ESERAMair につながりました。ランチャーがまだありません。「MSX をセットアップ…」から始めてください", true);
+        else if (broken) { SetStatus("ESERAMair の AUTOEXEC.BAS が壊れていて読めません (MSX でランチャーが開きません)。「MSX をセットアップ…」で直せます", true); Log("AUTOEXEC.BAS が壊れていて読めません。「MSX をセットアップ…」で直せます"); }
         else if (!ours) SetStatus("AUTOEXEC.BAS がランチャーではありません (ほかのアプリのセットアップで書き換えられたようです)。「MSX をセットアップ…」で戻せます", true);
         else SetStatus(string.Format("ESERAMair につながりました。ランチャーに {0} 個のアプリがあります", cat.Apps.Count));
     }
@@ -722,6 +731,347 @@ public class MainForm : Form
             catch (Exception ex) { File.WriteAllText(outPng + ".txt", ex.ToString()); }
             Close();
         };
+    }
+
+    // ---------------------------------------------------------------- SD カード (SD Mapper の SD カードを PC から読み書きする)
+    //  MSX で SD リンク (SDLINK.BIN) を動かし、ESERAMair の TCP/IP で直接つなぐ (AirDeskCore.cs の SdLink)
+    TabPage sdPage;
+    ListView sdList;
+    Label sdSummary, sdPathLabel;
+    SdLink sd;                      // つないでいる SD リンク (null = つないでいない)
+    string sdDir = "";              // いま見ているフォルダ ("" = いちばん上、"GAMES" など)
+
+    TabPage BuildSdTab()
+    {
+        sdPage = new TabPage("SD カード") { Padding = new Padding(8), UseVisualStyleBackColor = true };
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        var row1 = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        var start = MakeButton("▶ SD リンクを始める", (s, e) => SdStart(), 180, 32);
+        start.Font = new Font("Yu Gothic UI", 9.5f, FontStyle.Bold); start.ForeColor = Accent;
+        var stop = MakeButton("■ 終わる (MSX をランチャーに戻す)", (s, e) => SdQuit(), 230, 32);
+        foreach (var b in new[] { start, stop }) { b.Margin = new Padding(0, 0, 8, 6); row1.Controls.Add(b); }
+        sdSummary = new Label { AutoSize = true, Text = "SD リンク: つないでいません", Margin = new Padding(8, 8, 0, 0) };
+        row1.Controls.Add(sdSummary);
+        var row2 = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        var up = MakeButton("↑ 上へ", (s, e) => SdGo(".."), 80);
+        var reload = MakeButton("読み直す", (s, e) => SdRun("SD カードを読む", null), 90);
+        var mkdir = MakeButton("フォルダを作る…", (s, e) => SdMakeDir(), 120);
+        foreach (var b in new[] { up, reload, mkdir }) { b.Margin = new Padding(0, 0, 8, 6); row2.Controls.Add(b); }
+        sdPathLabel = new Label { AutoSize = true, Text = "場所: -", Margin = new Padding(8, 8, 0, 0), Font = new Font("BIZ UDGothic", 9.5f) };
+        row2.Controls.Add(sdPathLabel);
+        top.Controls.Add(row1);
+        top.Controls.Add(row2);
+
+        sdList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, AllowDrop = true };
+        sdList.Columns.Add("名前", 160);
+        sdList.Columns.Add("大きさ", 90, HorizontalAlignment.Right);
+        sdList.Columns.Add("種類", 120);
+        sdList.DoubleClick += (s, e) => { var it = sdList.SelectedItems.Cast<ListViewItem>().FirstOrDefault(); if (it != null && ((SdEntry)it.Tag).Dir) SdGo(((SdEntry)it.Tag).Name); };
+        sdList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) SdDelete(); else if (e.KeyCode == Keys.Back) SdGo(".."); else if (e.KeyCode == Keys.F5) SdRun("SD カードを読む", null); };
+        sdList.DragEnter += (s, e) => { if (e.Data.GetDataPresent(DataFormats.FileDrop)) e.Effect = DragDropEffects.Copy; };
+        sdList.DragDrop += (s, e) => SdAdd((e.Data.GetData(DataFormats.FileDrop) as string[] ?? new string[0]).Where(File.Exists).ToArray());
+        actionControls.Add(sdList);
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
+        var row3 = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0) };
+        var add = MakeButton("追加…", (s, e) => SdAddDialog(), 110);
+        var del = MakeButton("消す…", (s, e) => SdDelete(), 90);
+        var reg = MakeButton("ランチャーに登録…", (s, e) => SdRegister(), 150);
+        var defrag = MakeButton("デフラグ…", (s, e) => SdDefrag(), 110);
+        foreach (var b in new[] { add, del, reg, defrag }) { b.Margin = new Padding(0, 0, 8, 4); row3.Controls.Add(b); }
+        bottom.Controls.Add(row3);
+        bottom.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(820, 0), ForeColor = Color.DimGray,
+            Text = "ファイルはここにドラッグ＆ドロップしても SD カードに書き込めます (名前は 8 文字 + 拡張子 3 文字)。ESERAMair のディスクは通りません。\n" +
+                   "「ランチャーに登録…」は SD カードの BAS / BIN / DSK を MSX のランチャーから起動できるようにします (ESERAMair には小さな起動ファイルだけを置きます)。\n" +
+                   "DSK は SD カードの中で断片化している (とびとびに置かれている) と起動できません。「デフラグ…」で MSX の中で並べ直せます。\n" +
+                   "使うもの: SD Mapper (SD カードが B: などに見える)、ESERAMair の FW v1.4 以上 (TCP/IP)。" });
+        sdPage.Controls.Add(sdList);
+        sdPage.Controls.Add(bottom);
+        sdPage.Controls.Add(top);
+        return sdPage;
+    }
+
+    // SD リンクを使う仕事を裏で動かす。つないでいなければ、MSX で SD リンクを起動してつなぐ (launch = false なら動いているときだけ)。
+    //  終わったら今のフォルダを読み直す。成功したら true
+    async Task<bool> SdRunTask(string what, Action<SdLink> work, bool launch = true, bool quiet = false)
+    {
+        if (busy) return false;
+        string host = hostBox.Text;
+        byte[] bin = Resource("SDLINK.BIN");
+        SetBusy(true);
+        SetStatus(what + "…");
+        List<SdEntry> list = null;
+        string dir = sdDir;
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (sd == null || !sd.Connected)
+                {
+                    if (sd != null) sd.Dispose();
+                    sd = null;
+                    var c = new EseramClient(host);
+                    if (launch) sd = SdLink.Connect(c, bin, Log);
+                    else
+                    {
+                        string ip = c.HostIp();
+                        sd = ip == null ? null : SdLink.TryOpen(ip, SdLink.Port, 1500);
+                        if (sd == null) return;
+                    }
+                    Log("SD リンクにつなぎました (" + sd.Drive + ")");
+                }
+                if (work != null) work(sd);
+                try { list = sd.List(dir); }
+                catch (Exception) { dir = ""; sdDir = ""; list = sd.List(""); }
+                sd.Hello();
+            });
+            settings["host"] = host;
+            SdShow(list);
+            if (sd != null) SetStatus("SD カード " + sd.Drive + ": 空き " + SdSize(sd.FreeKb));
+            return sd != null;
+        }
+        catch (Exception ex)
+        {
+            if (sd != null && !sd.Connected) { sd.Dispose(); sd = null; }
+            SdShow(null);
+            SetStatus("「" + what + "」ができませんでした");
+            Log("エラー: " + ex.Message);
+            if (!quiet) MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+        finally { SetBusy(false); SetProgress(0, 1); }
+    }
+    async void SdRun(string what, Action<SdLink> work) { await SdRunTask(what, work); }
+
+    static string SdSize(long kb) { return kb >= 10240 ? (kb / 1024.0).ToString("N1") + " MB" : kb.ToString("N0") + " KB"; }
+
+    void SdShow(List<SdEntry> list)
+    {
+        if (sd == null)
+        {
+            sdSummary.Text = "SD リンク: つないでいません";
+            sdPathLabel.Text = "場所: -";
+            sdList.Items.Clear();
+            return;
+        }
+        sdSummary.Text = string.Format("SD カード {0}  空き {1} / {2}", sd.Drive, SdSize(sd.FreeKb), SdSize(sd.TotalKb));
+        sdPathLabel.Text = "場所: " + sd.Drive + "\\" + (sdDir.Length > 0 ? sdDir + "\\" : "");
+        if (list == null) return;
+        sdList.BeginUpdate();
+        sdList.Items.Clear();
+        foreach (var e in list)
+        {
+            string kind = e.Dir ? "フォルダ" : Path.GetExtension(e.Name).TrimStart('.');
+            var it = new ListViewItem(new[] { e.Dir ? "[" + e.Name + "]" : e.Name, e.Dir ? "" : Kb(e.Size), kind }) { Tag = e };
+            if (e.Dir) it.ForeColor = Accent;
+            sdList.Items.Add(it);
+        }
+        sdList.EndUpdate();
+    }
+
+    string SdRel(string name) { return sdDir.Length > 0 ? sdDir + "\\" + name : name; }
+
+    async void SdStart() { await SdRunTask("SD リンクを始める", null); }
+
+    async void SdQuit()
+    {
+        if (busy) return;
+        if (sd == null)
+        {
+            // つないでいなくても、MSX で動いていれば終わらせる
+            await SdRunTask("SD リンクを探す", null, false, true);
+            if (sd == null) { SetStatus("SD リンクは動いていません"); return; }
+        }
+        var s = sd;
+        sd = null;
+        await Task.Run(() => s.Quit());
+        SdShow(null);
+        Log("SD リンクを終わりました (MSX はランチャーに戻ります)");
+        SetStatus("SD リンクを終わりました");
+    }
+
+    void SdGo(string name)
+    {
+        if (sd == null) return;
+        string old = sdDir;
+        if (name == "..") { if (sdDir.Length == 0) return; int p = sdDir.LastIndexOf('\\'); sdDir = p < 0 ? "" : sdDir.Substring(0, p); }
+        else sdDir = SdRel(name);
+        SdRun("フォルダを開く", null);
+    }
+
+    async void SdMakeDir()
+    {
+        if (sd == null) { SetStatus("先に「▶ SD リンクを始める」を押してください"); return; }
+        var v = AskFields("フォルダを作る", "新しいフォルダの名前 (半角英数字 8 文字まで)", new[] { "名前", "" });
+        if (v == null || v[0].Trim().Length == 0) return;
+        string n = v[0].Trim().ToUpperInvariant();
+        if (await SdRunTask("フォルダを作る", s => s.MakeDir(SdRel(n)))) Log("SD カードにフォルダを作りました: " + sd.Full(SdRel(n)));
+    }
+
+    void SdAddDialog()
+    {
+        if (sd == null) { SetStatus("先に「▶ SD リンクを始める」を押してください"); return; }
+        using (var d = new OpenFileDialog { Multiselect = true, Title = "SD カードに書き込むファイル", Filter = "すべてのファイル (*.*)|*.*" })
+            if (d.ShowDialog(this) == DialogResult.OK) SdAdd(d.FileNames);
+    }
+
+    async void SdAdd(string[] paths)
+    {
+        if (paths.Length == 0) return;
+        if (sd == null) { SetStatus("先に「▶ SD リンクを始める」を押してください"); return; }
+        var bad = paths.Where(p => !SdLink.ValidName(Path.GetFileName(p))).Select(Path.GetFileName).ToList();
+        if (bad.Count > 0)
+        {
+            MessageBox.Show(this, "MSX で使えない名前のファイルがあります (8 文字 + 拡張子 3 文字、半角英数字)。名前を変えてからにしてください。\n\n" + string.Join("\n", bad.Take(10)), AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var have = new HashSet<string>(sdList.Items.Cast<ListViewItem>().Select(i => ((SdEntry)i.Tag).Name));
+        var over = paths.Select(p => Path.GetFileName(p).ToUpperInvariant()).Where(have.Contains).ToList();
+        if (over.Count > 0 && MessageBox.Show(this, "同じ名前のファイルがあります。上書きしますか？\n\n" + string.Join("\n", over.Take(10)), AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        long total = paths.Sum(p => new FileInfo(p).Length);
+        if (total / 1024 + 64 > sd.FreeKb) { MessageBox.Show(this, "SD カードの空きが足りません (必要 " + SdSize(total / 1024) + " / 空き " + SdSize(sd.FreeKb) + ")", AppName); return; }
+        await SdRunTask("SD カードに書き込む", s =>
+        {
+            foreach (var p in paths)
+            {
+                var data = File.ReadAllBytes(p);
+                string name = Path.GetFileName(p).ToUpperInvariant();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                s.Put(SdRel(name), data, (done, all) =>
+                {
+                    SetProgress((int)(done / 1024), (int)(all / 1024) + 1);
+                    if (InvokeRequired) BeginInvoke((Action)(() => SetStatus(name + " を書き込み中  " + (all > 0 ? done * 100 / all : 100) + "%")));
+                });
+                double sec = Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                Log(string.Format("SD カードに書き込みました: {0} ({1:N0} バイト、{2:N1} 秒、{3:N1} KB/秒)", s.Full(SdRel(name)), data.Length, sec, data.Length / 1024.0 / sec));
+                if (SdLink.IsDisk(name))
+                {
+                    int n = s.Fragments(SdRel(name));
+                    if (n > 1) Log("  " + name + " は SD カードの中で断片化しています (" + n + " か所)。起動するには「デフラグ…」を押してください");
+                }
+            }
+        });
+    }
+
+    async void SdDelete()
+    {
+        if (sd == null) return;
+        var sel = sdList.SelectedItems.Cast<ListViewItem>().Select(i => (SdEntry)i.Tag).ToList();
+        if (sel.Count == 0) { SetStatus("消すものを一覧で選んでください"); return; }
+        var msg = new StringBuilder("SD カードから次のものを消します。元には戻せません。\n\n");
+        foreach (var e in sel.Take(15)) msg.AppendLine("  " + (e.Dir ? "[" + e.Name + "] (フォルダ。空のときだけ消せます)" : e.Name + "  (" + Kb(e.Size) + ")"));
+        if (sel.Count > 15) msg.AppendLine("  ほか " + (sel.Count - 15) + " 個");
+        if (MessageBox.Show(this, msg.ToString(), AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+        await SdRunTask("SD カードから消す", s =>
+        {
+            foreach (var e in sel)
+            {
+                if (e.Dir) s.RemoveDir(SdRel(e.Name)); else s.Delete(SdRel(e.Name));
+                Log("SD カードから消しました: " + s.Full(SdRel(e.Name)));
+            }
+        });
+    }
+
+    // 選んだファイルを SD カードの中でひと続きにする (DSK を CALL MAPDRV で重ねられるように)
+    async void SdDefrag()
+    {
+        if (sd == null) { SetStatus("先に「▶ SD リンクを始める」を押してください"); return; }
+        var sel = sdList.SelectedItems.Cast<ListViewItem>().Select(i => (SdEntry)i.Tag).ToList();
+        if (sel.Count != 1 || sel[0].Dir) { SetStatus("デフラグするファイルを一覧で 1 つ選んでください"); return; }
+        string rel = SdRel(sel[0].Name);
+        int frags = 0;
+        if (!await SdRunTask("断片化を調べる", s => frags = s.Fragments(rel))) return;
+        if (frags <= 1) { Log(sel[0].Name + " は断片化していません (デフラグは要りません)"); SetStatus(sel[0].Name + " は断片化していません"); return; }
+        Log(sel[0].Name + " は断片化しています (" + frags + " か所に分かれています)");
+        if (MessageBox.Show(this, sel[0].Name + " は SD カードの中で " + frags + " か所に分かれています。\n" +
+            "MSX の中でデフラグします (ひと続きの場所にコピーし直します。Wi-Fi では送りません)。作業の間は SD カードに " + Kb(sel[0].Size) + " ほどの空きが要ります。",
+            AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        await SdDefragRun(rel);
+    }
+
+    async Task<bool> SdDefragRun(string rel)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool ok = await SdRunTask("デフラグ (MSX の中でコピーしています)", s => s.Defragment(rel));
+        if (ok) Log(string.Format("{0} をデフラグしました ({1:N0} 秒)", sd.Full(rel), sw.Elapsed.TotalSeconds));
+        return ok;
+    }
+
+    async void SdRegister()
+    {
+        if (sd == null) return;
+        var sel = sdList.SelectedItems.Cast<ListViewItem>().Select(i => (SdEntry)i.Tag).ToList();
+        string boot = sel.Count == 1 && !sel[0].Dir ? SdLink.BootLine(sd.Drive, SdRel(sel[0].Name)) : null;
+        if (boot == null)
+        {
+            if (sel.Count == 1 && !sel[0].Dir)
+                MessageBox.Show(this, sel[0].Name + " はランチャーに登録できません。\n登録できるのは BAS、BIN、DSK のファイルです。",
+                    AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else SetStatus("ランチャーに登録する BAS、BIN、DSK のファイルを一覧で 1 つ選んでください");
+            return;
+        }
+        bool dsk = boot.StartsWith("CALL MAPDRV");
+        if (dsk)
+        {
+            string rel = SdRel(sel[0].Name);
+            int frags = 0;
+            if (!await SdRunTask("断片化を調べる", s => frags = s.Fragments(rel))) return;
+            if (frags > 1)
+            {
+                if (MessageBox.Show(this, sel[0].Name + " は SD カードの中で断片化していて (" + frags + " か所)、このままでは起動できません。\n" +
+                    "MSX の中でデフラグしてから登録しますか？ (空きが " + Kb(sel[0].Size) + " ほど要ります)",
+                    AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+                if (!await SdDefragRun(rel)) return;
+            }
+        }
+        string baseName = Path.GetFileNameWithoutExtension(sel[0].Name).ToUpperInvariant();
+        string id = new string(baseName.Where(ch => char.IsLetterOrDigit(ch) || ch == '_').ToArray());
+        if (id.Length == 0) id = "SDAPP";
+        var v = AskFields(sel[0].Name + " をランチャーに登録",
+            "MSX のランチャーの一覧に出して、SD カードのこのファイルを起動できるようにします。\n" +
+            "ESERAMair には起動ファイル (ID.APP) だけを置きます。ファイルを動かしたり消したりしたら、登録し直してください。\n" +
+            (dsk ? "DSK は A: ドライブに重ねて、中の AUTOEXEC.BAS を動かします (ESERAMair は MSX をリセットすると戻ります)。\n" +
+                   "AUTOEXEC.BAS のない DSK (ブートセクタから起動するゲームや MSX-DOS のディスク) は動きません。"
+                 : "BIN は BLOAD の前に CLEAR でメモリの上限を決めています。ゲームに合わせて直してください。"),
+            new[] { "ID (半角英数字 8 文字まで)", id }, new[] { "タイトル", baseName }, new[] { "起動の行", boot });
+        if (v == null) return;
+        string newId = v[0].Trim().ToUpperInvariant(), title = v[1].Trim(), line = v[2].Trim();
+        if (shelf != null && shelf.Find(newId) != null &&
+            MessageBox.Show(this, newId + " はもうランチャーにあります。起動ファイルを置き換えますか？", AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        if (await RunOp("ランチャーに登録", c => { SdLink.Register(c, newId, title, line, Log); try { new LauncherLink(c).Reload(); } catch { } }))
+        {
+            Log(newId + " をランチャーに登録しました: " + line);
+            RefreshShelf(true);
+        }
+    }
+
+    // 入力欄の並んだ小さな画面。fields = { 見出し, 最初の値 }。OK なら入力した値、やめたら null
+    string[] AskFields(string title, string note, params string[][] fields)
+    {
+        using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                                  StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Font = Font, Padding = new Padding(12), ShowInTaskbar = false })
+        {
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
+            flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0), Margin = new Padding(0, 0, 0, 10), Text = note });
+            var boxes = new List<TextBox>();
+            foreach (var fl in fields)
+            {
+                flow.Controls.Add(new Label { AutoSize = true, Text = fl[0], Margin = new Padding(0, 0, 0, 2) });
+                var tb = new TextBox { Width = 460, Text = fl[1], Margin = new Padding(0, 0, 0, 8) };
+                boxes.Add(tb);
+                flow.Controls.Add(tb);
+            }
+            var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Width = 90, FlatStyle = FlatStyle.System };
+            var cancel = new Button { Text = "やめる", DialogResult = DialogResult.Cancel, Width = 90, FlatStyle = FlatStyle.System };
+            row.Controls.Add(ok);
+            row.Controls.Add(cancel);
+            flow.Controls.Add(row);
+            f.Controls.Add(flow);
+            f.AcceptButton = ok;
+            f.CancelButton = cancel;
+            return f.ShowDialog(this) == DialogResult.OK ? boxes.Select(b => b.Text).ToArray() : null;
+        }
     }
 
     [STAThread]

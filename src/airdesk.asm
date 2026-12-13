@@ -11,7 +11,7 @@
 ;        文字は MSX の文字 (CGTABL) を RAM に写し、01h-1Fh を罫線・アイコンに置き換えて使う。
 ;        紺 (4)・桃 (13)・黄 (11) はパレットを変え、終わるときに元に戻す。
 ;  PC (ERA Launcher) からの依頼 AIRDESK.REQ に答える (約 1.5 秒ごと):
-;     RUN <ID> -> OK / NOAPP、HOLD <秒> -> HOLD、QUIT -> MENU、TIME HH:MM:SS YY/MM/DD -> OK、LOAD (AIRDESK.CAT を読み直す) -> OK、ほか -> COMMAND
+;     RUN <ID> -> OK / NOAPP、RUNX <ID> (一覧にない隠れたアプリの <ID>.APP を起動) -> OK、HOLD <秒> -> HOLD、QUIT -> MENU、TIME HH:MM:SS YY/MM/DD -> OK、LOAD (AIRDESK.CAT を読み直す) -> OK、ほか -> COMMAND
 ;  時計は MSX2 の RTC (ポート B4h/B5h) を直接読み書きする。電池がない MSX では電源を入れるたびに消えるので、
 ;  年が 26-79 年でなければ「合っていない」として表示しない (PC が 2 分ごとに送り直す)。
 ;  コードはページ 2 (9000h-) にあるので、スロットを切り替える処理はページ 3 (C000h-) に写して動かし、
@@ -242,9 +242,23 @@ loop:   ei
 go_sel: ld a,(napps)
         or a
         jp z,loop
-go_app: xor a
+go_app: ld a,(launch)
+        push af
+        xor a
         ld (launch),a
-        ld a,(cur)
+        pop af
+        cp 2
+        jr nz,.cat
+        ld hl,tmpid             ; 隠れたアプリ: ID をタイトルにも使う
+        ld de,r_id
+        ld b,8
+        call strncpy
+        ld hl,tmpid
+        ld de,r_title
+        ld b,8
+        call strncpy
+        jr .code
+.cat:   ld a,(cur)
         call app_ptrs
         push de
         ld de,r_id
@@ -254,7 +268,7 @@ go_app: xor a
         ld de,r_title
         ld b,40
         call strncpy
-        ld a,1
+.code:  ld a,1
         ld (r_code),a
 quit:   ld a,(wdirty)
         or a
@@ -1708,6 +1722,9 @@ req_poll:
         ld de,s_q_time
         call aq_match
         jr z,.time
+        ld de,s_q_runx          ; RUNX は RUN より先に (前が同じなので)
+        call aq_match
+        jr z,.runx
         ld de,s_q_run
         call aq_match
         jr z,.run
@@ -1753,7 +1770,11 @@ req_poll:
         ld a,0FFh
         ld (clklast),a
         jp clock
-.run:   call skipsp
+.runx:  ld a,2                  ; 一覧にない隠れたアプリ (SDLINK など): <ID>.APP をそのまま起動する
+        jr .rid
+.run:   ld a,1
+.rid:   ld (runk),a
+        call skipsp
         ld de,tmpid
         ld b,8
 .r:     ld a,(hl)
@@ -1765,7 +1786,18 @@ req_poll:
         djnz .r
 .re:    xor a
         ld (de),a
-        ld a,(napps)
+        ld a,(runk)
+        cp 2
+        jr nz,.cat
+        ld a,(tmpid)
+        or a
+        jr z,.noapp
+        ld hl,s_a_ok
+        call aq_answer
+        ld a,2
+        ld (launch),a
+        ret
+.cat:   ld a,(napps)
         or a
         jr z,.noapp
         ld b,a
@@ -2015,11 +2047,13 @@ f_name: push hl
         ld bc,11
         ldir
         ret
-f_open: call f_name
+f_open: call aq_flush           ; DOS2 の覚えを捨ててから (PC が書き換えているかもしれないため)
+        call f_name
         ld de,fcb
         ld c,0Fh
         jr f_go
 f_create:
+        call aq_flush
         call f_name
         ld de,fcb
         ld c,16h
@@ -2059,7 +2093,8 @@ f_wstr: push hl
 f_close:
         ld de,fcb
         ld c,10h
-        jp AQ_BDOS
+        call AQ_BDOS
+        jp aq_flush
 
 ; ---------------------------------------------------------------- ドライブ・スロットを調べる
 sysinfo:
@@ -3140,6 +3175,7 @@ s_q_hold: db "HOLD", 0
 s_q_quit: db "QUIT", 0
 s_q_time: db "TIME", 0
 s_q_run: db "RUN", 0
+s_q_runx: db "RUNX", 0
 s_q_load: db "LOAD", 0
 s_a_ok: db "OK", 0
 s_a_hold: db "HOLD", 0
@@ -3410,6 +3446,7 @@ dstp:   dw 0
 dcnt:   db 0
 auto_id: ds 9
 tmpid:  ds 9
+runk:   db 0
 gbuf:   ds 64
 fcb:    ds 37
 font:   ds 2048

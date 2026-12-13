@@ -24,6 +24,7 @@ public class EseramResponse
 public class EseramTransientException : Exception
 {
     public bool NoResponse;
+    public long Got = -1;       // 応答が途中で切れたとき、届いたバイト数 (わからなければ -1)
     public EseramTransientException(string message, bool noResponse) : base(message) { NoResponse = noResponse; }
 }
 
@@ -78,6 +79,7 @@ public class EseramClient
     public EseramResponse Request(string method, string path, byte[] body)
     {
         int busy = 0, broken = 0;
+        bool allEmpty = true;       // 切れた応答がどれも中身 0 バイトだったか (ファイルが壊れているしるし)
         while (true)
         {
             EseramResponse r;
@@ -90,9 +92,11 @@ public class EseramClient
             catch (EseramTransientException ex)
             {
                 AvgRequestMs = AvgRequestMs * 0.7 + TimeoutMs * 0.3;     // 切れた = 遅い
-                if (++broken >= (ex.NoResponse ? 3 : TransientTries)) throw new Exception(ex.Message + (ex.NoResponse
+                if (ex.Got != 0) allEmpty = false;
+                if (++broken >= (ex.NoResponse ? 3 : TransientTries)) throw new EseramTransientException(ex.Message + (ex.NoResponse
                     ? "。続くときは ESERAMair の Pico が止まっている可能性があるので、MSX の電源を入れ直してください (MSX のリセットでは Pico は再起動しません)。"
-                    : string.Format("。{0} 回やり直しても同じでした。ESERAMair の Wi-Fi が不安定です (ルーターとの距離や電波の混雑を確かめてください)。", TransientTries)));
+                    : string.Format("。{0} 回やり直しても同じでした。ESERAMair の Wi-Fi が不安定です (ルーターとの距離や電波の混雑を確かめてください)。", TransientTries)),
+                    ex.NoResponse) { Got = allEmpty ? 0 : ex.Got };
                 Thread.Sleep(TransientRetryMs);
                 continue;
             }
@@ -142,11 +146,11 @@ public class EseramClient
             {
                 if (!(ex is IOException || ex is WebException)) throw;
                 throw new EseramTransientException(string.Format("{0} {1} の応答が途中で切れました ({2} / {3} バイト)",
-                    method, path, ms.Length, want < 0 ? "?" : want.ToString()), false);
+                    method, path, ms.Length, want < 0 ? "?" : want.ToString()), false) { Got = ms.Length };
             }
             if (want >= 0 && ms.Length != want)
                 throw new EseramTransientException(string.Format("{0} {1} の応答が途中で切れました ({2} / {3} バイト)",
-                    method, path, ms.Length, want), false);
+                    method, path, ms.Length, want), false) { Got = ms.Length };
             return new EseramResponse { Status = (int)res.StatusCode, Bytes = ms.ToArray() };
         }
     }
@@ -511,7 +515,22 @@ public class Shelf
 
     public static bool IsOurAutoexec(byte[] b) { return b != null && Encoding.ASCII.GetString(b).Contains("AIRDESK"); }
 
-    public bool AutoexecIsOurs() { return IsOurAutoexec(c.GetFile("AUTOEXEC.BAS")); }
+    public bool AutoexecIsOurs() { bool broken; return AutoexecIsOurs(out broken); }
+    public bool AutoexecIsOurs(out bool broken) { return IsOurAutoexec(ReadAutoexec(out broken)); }
+
+    // AUTOEXEC.BAS を読む (なければ null)。一覧には大きさがあるのに何回読んでも 0 バイトのとき (ESERAMair の
+    //  ディスクの中でファイルが壊れている。2026-12-13 に SD Mapper を挿した MSX で起きた) は broken = true で null
+    public byte[] ReadAutoexec(out bool broken)
+    {
+        broken = false;
+        try { return c.GetFile("AUTOEXEC.BAS"); }
+        catch (EseramTransientException ex)
+        {
+            if (ex.NoResponse || ex.Got != 0) throw;   // Wi-Fi が切れた・途中まで届いた: 壊れているとは言えない
+            broken = true;
+            return null;
+        }
+    }
 
     public static string AutoexecHint(byte[] b)
     {
@@ -526,7 +545,8 @@ public class Shelf
     // これが null でなければ、force なしの Install は断る
     public string BackupConflict()
     {
-        var cur = c.GetFile("AUTOEXEC.BAS");
+        bool broken;
+        var cur = ReadAutoexec(out broken);
         if (cur == null || IsOurAutoexec(cur) || c.GetFile("AUTOEXEC.BAK") == null) return null;
         return AutoexecHint(cur);
     }
@@ -537,7 +557,13 @@ public class Shelf
     public string Install(string airdeskBas, string autoexecBas, bool force, byte[] airdeskBin = null)
     {
         string msg = "MSX をセットアップしました (ランチャーを入れました)。";
-        var cur = c.GetFile("AUTOEXEC.BAS");
+        bool broken;
+        var cur = ReadAutoexec(out broken);
+        if (broken)
+        {
+            c.DeleteFile("AUTOEXEC.BAS");
+            msg += "壊れて読めなくなっていた AUTOEXEC.BAS を消して、書き直しました。";
+        }
         if (cur != null && !IsOurAutoexec(cur))
         {
             string hint = AutoexecHint(cur);
@@ -664,7 +690,7 @@ public class Shelf
 }
 
 // ---------------------------------------------------------------- ランチャー (MSX の AIRDESK.BAS) への依頼
-//  PC -> MSX: AIRDESK.REQ "AIRDESK <seq> RUN <ID>" (アプリを起動) / "AIRDESK <seq> HOLD <秒>" (しばらく依頼を見ない)
+//  PC -> MSX: AIRDESK.REQ "AIRDESK <seq> RUN <ID>" (アプリを起動) / "RUNX <ID>" (一覧にない隠れたアプリを起動) / "AIRDESK <seq> HOLD <秒>" (しばらく依頼を見ない)
 //             / "AIRDESK <seq> QUIT" (動いているアプリを終わらせる)
 //  MSX -> PC: AIRDESK.STS "AIRDESK <seq> OK / NOAPP / HOLD / MENU / COMMAND"
 //  ランチャーは約 1.5 秒ごとに AIRDESK.REQ を見る (起動したときに残っていた依頼は実行しない)。QUIT には MENU と答える。
@@ -695,11 +721,12 @@ public class LauncherLink
 
     // アプリを起動する。返事 (OK / NOAPP) か、ランチャーが答えなければ null。
     //  ランチャーが起動した直後の依頼は「残っていた依頼」として捨てられることがあるので、何回か出し直す
-    public string Run(string id, int tries = 3)
+    //  hidden = true: ランチャーの一覧にない隠れたアプリ (SDLINK など)。"RUNX <ID>" で <ID>.APP をそのまま起動してもらう
+    public string Run(string id, int tries = 3, bool hidden = false)
     {
         for (int i = 0; i < tries; i++)
         {
-            string r = Ask("RUN " + id, 4500);
+            string r = Ask((hidden ? "RUNX " : "RUN ") + id, 4500);
             if (r != null) return r;
         }
         return null;
@@ -731,10 +758,10 @@ public class LauncherLink
     }
 
     // MSX でアプリを起動する。ほかのアプリが動いていたら (終わらせられるものなら) 終わらせてから。戻り値は利用者への説明
-    public static string Launch(EseramClient c, string id, Action<string> log)
+    public static string Launch(EseramClient c, string id, Action<string> log, bool hidden = false)
     {
         var l = new LauncherLink(c);
-        string r = l.Run(id, 2);
+        string r = l.Run(id, 2, hidden);
         if (r == null || r == "BUSY")
         {
             string q = QuitApp(c);
@@ -742,13 +769,14 @@ public class LauncherLink
             {
                 if (log != null) log("動いていたアプリを終わらせて、ランチャーに戻しました");
                 Thread.Sleep(2000);
-                r = l.Run(id, 4);
+                r = l.Run(id, 4, hidden);
             }
-            else if (q == "MENU") r = l.Run(id, 2);
+            else if (q == "MENU") r = l.Run(id, 2, hidden);
             else if (r == "BUSY") r = null;
         }
         if (r == null) throw new Exception("MSX のランチャーが応答しません。MSX をランチャーのメニュー画面にしてから、もう一度やってください (ほかのアプリが動いているときは、ESC などでランチャーに戻してください)");
         if (r == "NOAPP") throw new Exception(id + " はランチャーにありません (MSX の AIRDESK.CAT が古いのかもしれません)");
+        if (r == "COMMAND") throw new Exception("MSX のランチャーが古いようです。ランチャータブの「MSX をセットアップ…」でランチャーを入れ直してから、もう一度やってください");
         if (r != "OK") throw new Exception("ランチャーが起動できませんでした (" + r + ")。ランチャーを入れ直してください");
         return id + " を MSX で起動しました";
     }
@@ -817,5 +845,248 @@ public static class EseramContents
     {
         if (files.Any(f => f.System)) throw new Exception("ERA Launcher が使うファイルは消せません: " + string.Join(", ", files.Where(f => f.System).Select(f => f.Name)));
         foreach (var f in files) c.DeleteFile(f.Name);
+    }
+}
+
+// ---------------------------------------------------------------- SD リンク (SD Mapper の SD カードを PC から読み書きする)
+//  MSX で SDLINK.BIN (ランチャーの隠れたアプリ) を動かし、ESERAMair の TCP/IP (FW v1.4 から) の 8001 番に直接つなぐ。
+//  ESERAMair のディスクは通らない。1 行ずつ (CR LF) やりとりする:
+//    HELLO -> "SDLINK 1 B: <空き KB> <全体 KB>"    LIST <フォルダ> -> "D 名前" / "F 名前 大きさ" ... "."
+//    PUT <パス> <大きさ> -> "GO" -> 中身をそのまま送る -> "OK"    DEL / MKDIR / RMDIR <パス> -> "OK"    QUIT -> "BYE"
+//    失敗は "ERR <DOS のエラー 16 進 2 桁>" / "ERR DRIVE" (SD カード以外のドライブ) / "ERR PARAM" / "ERR COMMAND"
+public class SdEntry
+{
+    public string Name;
+    public bool Dir;
+    public long Size;
+}
+
+public class SdLink : IDisposable
+{
+    public const int Port = 8001;
+    public const string AppId = "SDLINK";
+    public const string Boot = "CLEAR 200,&H8FFF:BLOAD\"SDLINK.BIN\",R";
+    public string Drive = "B:";
+    public long FreeKb, TotalKb;
+    System.Net.Sockets.TcpClient tcp;
+    System.Net.Sockets.NetworkStream ns;
+    readonly byte[] rbuf = new byte[4096];
+    int rpos, rlen;
+
+    // ip:port に 1 回つないでみる (MSX で SDLINK が動いていなければ null)
+    public static SdLink TryOpen(string host, int port, int timeoutMs)
+    {
+        var t = new System.Net.Sockets.TcpClient();
+        try
+        {
+            var ar = t.BeginConnect(host, port, null, null);
+            if (!ar.AsyncWaitHandle.WaitOne(timeoutMs) || !t.Connected) { t.Close(); return null; }
+            t.EndConnect(ar);
+            t.NoDelay = true;
+            var s = new SdLink { tcp = t, ns = t.GetStream() };
+            s.ns.ReadTimeout = 10000;
+            s.ns.WriteTimeout = 30000;
+            s.Hello();
+            return s;
+        }
+        catch { t.Close(); return null; }
+    }
+
+    // SD リンクにつなぐ。MSX で動いていなければ、SDLINK.BIN を ESERAMair に入れて (違っていれば入れ直して) ランチャーから起動する
+    public static SdLink Connect(EseramClient c, byte[] sdlinkBin, Action<string> log)
+    {
+        string ip = c.HostIp();
+        if (ip == null) throw new Exception("ESERAMair の IP アドレスがわかりません");
+        var s = TryOpen(ip, Port, 2500);
+        if (s != null) return s;
+        Install(c, sdlinkBin, log);
+        if (log != null) log("MSX で SD リンクを起動します");
+        LauncherLink.Launch(c, AppId, log, true);
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 20000)
+        {
+            Thread.Sleep(1000);
+            s = TryOpen(ip, Port, 2500);
+            if (s != null) return s;
+        }
+        throw new Exception("MSX の SD リンクにつながりません。MSX の画面を見てください (SD Mapper が挿さっていない、ESERAMair の FW が v1.4 より前、など)");
+    }
+
+    // SDLINK.BIN と起動ファイル (SDLINK.APP) を ESERAMair に入れる (同じものが入っていれば何もしない)
+    public static void Install(EseramClient c, byte[] sdlinkBin, Action<string> log)
+    {
+        var def = new AppDef { Id = AppId, Title = "SD LINK", Boot = Boot, Hidden = true };
+        var have = c.GetFile("SDLINK.BIN");
+        var app = c.GetFile(AppId + ".APP");
+        if (have != null && have.SequenceEqual(sdlinkBin) && app != null && app.SequenceEqual(def.Launcher())) return;
+        def.AddFile("SDLINK.BIN", null, sdlinkBin);
+        new Shelf(c).Add(new[] { def }, log);
+    }
+
+    public void Dispose()
+    {
+        try { if (tcp != null) tcp.Close(); } catch { }
+        tcp = null;
+    }
+    public bool Connected { get { return tcp != null && tcp.Connected; } }
+
+    // ---- 1 行ずつ
+    void SendLine(string s)
+    {
+        var b = Encoding.ASCII.GetBytes(s + "\r\n");
+        ns.Write(b, 0, b.Length);
+    }
+    string ReadLine()
+    {
+        var sb = new StringBuilder();
+        while (true)
+        {
+            if (rpos >= rlen)
+            {
+                rlen = ns.Read(rbuf, 0, rbuf.Length);
+                rpos = 0;
+                if (rlen <= 0) { Dispose(); throw new Exception("MSX の SD リンクとの接続が切れました"); }
+            }
+            byte b = rbuf[rpos++];
+            if (b == 0x0A) return sb.ToString();
+            if (b != 0x0D) sb.Append((char)b);
+        }
+    }
+    string Ask(string line)
+    {
+        SendLine(line);
+        string r = ReadLine();
+        if (r.StartsWith("ERR")) throw new Exception(ErrorText(r));
+        return r;
+    }
+
+    // "ERR D7" -> わかる文
+    public static string ErrorText(string r)
+    {
+        string code = r.Length > 4 ? r.Substring(4).Trim() : "";
+        switch (code)
+        {
+            case "D7": return "ファイルがありません";
+            case "D6": return "フォルダがありません";
+            case "D4": return "SD カードがいっぱいです";
+            case "D3": return "SD カードのいちばん上のフォルダに、これ以上ファイルを置けません";
+            case "CC": return "同じ名前のフォルダがもうあります";
+            case "CB": return "同じ名前のファイルがもうあります";
+            case "B4": return "フォルダが空ではありません (先に中のファイルを消してください)";
+            case "DA": case "D9": case "DB": return "MSX で使えない名前です (8 文字 + 拡張子 3 文字)";
+            case "DRIVE": return "SD カードのドライブではありません";
+            case "FRAG": return "何度コピーし直しても、断片化が直りませんでした (SD カードの空きが細切れです。いらないファイルを消してから、もう一度試してください)";
+            case "B0": return "SD カードのファイルのつながりがおかしいです (Windows でエラーチェックをしてください)";
+            case "PARAM": case "COMMAND": return "SD リンクが依頼を受け付けませんでした (" + code + ")";
+        }
+        return "SD カードの読み書きでエラーになりました (DOS のエラー " + code + ")";
+    }
+
+    // HELLO: ドライブと空き
+    public void Hello()
+    {
+        var m = Regex.Match(Ask("HELLO"), @"^SDLINK 1 ([A-H]:) (\d+) (\d+)$");
+        if (!m.Success) throw new Exception("SD リンクの返事がおかしいです");
+        Drive = m.Groups[1].Value;
+        FreeKb = long.Parse(m.Groups[2].Value);
+        TotalKb = long.Parse(m.Groups[3].Value);
+    }
+
+    // "GAMES\X.BIN" や "" (いちばん上) -> "B:\GAMES\X.BIN"
+    public string Full(string rel) { return Drive + "\\" + rel.Trim('\\'); }
+
+    public List<SdEntry> List(string dir)
+    {
+        SendLine("LIST " + Full(dir));
+        var r = new List<SdEntry>();
+        while (true)
+        {
+            string l = ReadLine();
+            if (l == ".") break;
+            if (l.StartsWith("ERR")) throw new Exception(ErrorText(l));
+            var m = Regex.Match(l, @"^([DF]) (\S+)(?: (\d+))?$");
+            if (!m.Success) continue;
+            r.Add(new SdEntry { Name = m.Groups[2].Value, Dir = m.Groups[1].Value == "D", Size = m.Groups[3].Success ? long.Parse(m.Groups[3].Value) : 0 });
+        }
+        return r.OrderBy(e => e.Dir ? 0 : 1).ThenBy(e => e.Name, StringComparer.Ordinal).ToList();
+    }
+
+    // MSX のファイル名 (8 + 3) か
+    public static bool ValidName(string n) { return Regex.IsMatch(n.ToUpperInvariant(), @"^[A-Z0-9_\-!#$%&'()@^{}~]{1,8}(\.[A-Z0-9_\-!#$%&'()@^{}~]{1,3})?$"); }
+
+    public void Put(string rel, byte[] data, Action<long, long> progress)
+    {
+        string name = rel.Substring(rel.LastIndexOf('\\') + 1);
+        if (!ValidName(name)) throw new Exception(name + ": MSX のファイル名 (8 文字 + 拡張子 3 文字) にしてください");
+        Ask("PUT " + Full(rel).ToUpperInvariant() + " " + data.Length);   // "GO"
+        for (int p = 0; p < data.Length; p += 4096)
+        {
+            int n = Math.Min(4096, data.Length - p);
+            ns.Write(data, p, n);
+            if (progress != null) progress(p + n, data.Length);
+        }
+        int old = ns.ReadTimeout;
+        ns.ReadTimeout = 60000;          // 最後の 4KB を SD カードに書くまで待つ
+        try
+        {
+            string r = ReadLine();
+            if (r != "OK") throw new Exception(name + ": " + ErrorText(r));
+        }
+        finally { ns.ReadTimeout = old; }
+    }
+    public void Delete(string rel) { Ask("DEL " + Full(rel)); }
+    public void MakeDir(string rel)
+    {
+        string name = rel.Substring(rel.LastIndexOf('\\') + 1);
+        if (!ValidName(name)) throw new Exception(name + ": MSX のフォルダ名 (8 文字 + 拡張子 3 文字) にしてください");
+        Ask("MKDIR " + Full(rel).ToUpperInvariant());
+    }
+    public void RemoveDir(string rel) { Ask("RMDIR " + Full(rel)); }
+
+    // SD カードの中で、ファイルがいくつのかたまりに分かれているか (1 = ひと続き。DSK は 1 でないと CALL MAPDRV で重ねられない)
+    public int Fragments(string rel)
+    {
+        var m = Regex.Match(Ask("FRAG " + Full(rel).ToUpperInvariant()), @"^OK (\d+)$");
+        if (!m.Success) throw new Exception("SD リンクの返事がおかしいです");
+        return int.Parse(m.Groups[1].Value);
+    }
+
+    // MSX の中で、ひと続きの場所にコピーし直す (SD カードの中だけでコピーするので、大きいファイルでも Wi-Fi では送らない)
+    public void Defragment(string rel)
+    {
+        int old = ns.ReadTimeout;
+        ns.ReadTimeout = 15 * 60 * 1000;     // 32MB を何回かコピーし直すこともある
+        try { Ask("DEFRAG " + Full(rel).ToUpperInvariant()); }
+        finally { ns.ReadTimeout = old; }
+    }
+    public static bool IsDisk(string name) { return name.EndsWith(".DSK", StringComparison.OrdinalIgnoreCase); }
+
+    // MSX の SD リンクを終わらせる (MSX はランチャーに戻る)
+    public void Quit()
+    {
+        try { SendLine("QUIT"); ReadLine(); } catch { }
+        Dispose();
+    }
+
+    // SD カードのファイルをランチャーから起動する行 ("RUN"B:\GAMES\X.BAS"" など)。起動できない種類なら null
+    public static string BootLine(string drive, string rel)
+    {
+        string p = drive + "\\" + rel.Trim('\\').ToUpperInvariant();
+        string ext = Path.GetExtension(p);
+        if (ext == ".BAS") return "RUN\"" + p + "\"";
+        if (ext == ".BIN") return "CLEAR 200,&HBFFF:BLOAD\"" + p + "\",R";
+        // DSK は Nextor の CALL MAPDRV で A: に重ねて (A: の ESERAMair は MSX をリセットするまで隠れる)、
+        //  DSK の中の AUTOEXEC.BAS を動かす (2026-12-14 に実機で確認)。ブートセクタから起動する DSK は動かない
+        if (ext == ".DSK") return "CALL MAPDRV(\"A:\",\"" + p + "\"):RUN\"A:AUTOEXEC.BAS\"";
+        return null;
+    }
+
+    // SD カードのアプリをランチャーに登録する (ESERAMair には起動ファイル <ID>.APP だけを置く)
+    public static void Register(EseramClient c, string id, string title, string boot, Action<string> log)
+    {
+        var def = new AppDef { Id = id.ToUpperInvariant(), Title = MsxChars.Normalize(title), Boot = boot };
+        def.Validate("登録");
+        MsxText.Basic("10 " + boot, "起動の行");
+        new Shelf(c).Add(new[] { def }, log);
     }
 }

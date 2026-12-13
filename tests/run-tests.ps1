@@ -162,5 +162,12 @@ else {
     Check ($LASTEXITCODE -eq 0) 'AIRDESK.BIN のエミュレータテスト (画面は build\emu\*.png)'
 }
 
+Write-Host '[SDLINK.BIN (SD カードを PC から読み書きする MSX 側) を Z80 エミュレータで]'
+& $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\SdEmu.exe" /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll "$root\tests\Z80.cs" "$root\tests\SdEmu.cs" "$root\app\AirDeskCore.cs"
+if ($LASTEXITCODE -ne 0) { Check $false 'SdEmu.exe のビルド' }
+else {
+    & "$root\build\SdEmu.exe" "$root\build\SDLINK.BIN" "$root\build\sdlink.sym"
+    Check ($LASTEXITCODE -eq 0) 'SDLINK.BIN のエミュレータテスト'
+}
 if ($fail) { Write-Host "$fail 件失敗" -ForegroundColor Red; exit 1 }
 Write-Host 'すべて成功' -ForegroundColor Green
