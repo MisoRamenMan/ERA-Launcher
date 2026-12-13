@@ -189,6 +189,47 @@ public static class LaunchEmu
         Run(3);
         Check(exited && Mem(0x9002) == 3, "D で MSX-DOS を起動する (アプリがなくても): " + Mem(0x9002));
 
+        // ---- DEL で選んだアプリを一覧から外す (確かめてから。AIRDESK.CAT の行と <ID>.APP を消し、アプリのファイルは残す)
+        Boot(Cat("", 0, Apps));
+        files["AIRDECK.APP"] = new byte[] { 1 }; files["AIRDECK.BIN"] = new byte[] { 2 }; files["KEYCHK.APP"] = new byte[] { 3 }; files["AIRFRAME.APP"] = new byte[] { 4 };
+        Run(30);
+        Check(Row(25).IndexOf("DEL ｻｸｼﾞｮ") > Row(25).IndexOf("D DOS") &&Row(25).IndexOf("ｻｸｼﾞｮ") < 56, "キーの説明に DEL ｻｸｼﾞｮ: " + Row(25).Trim());
+        Stick(5);
+        cat = Text(files["AIRDESK.CAT"]);
+        Key(0x7F);
+        Run(3);
+        Check(Row(25).Contains("AirDeck ｦ ｲﾁﾗﾝｶﾗ ｹｼﾏｽｶ?") && Row(25).Contains("Y ﾊｲ") && Row(25).Contains("N ｲｲｴ") && !Row(25).Contains("RET"), "DEL で確かめる: " + Row(25).Trim());
+        Png("launcher-del.png");
+        Key(0x7F);
+        Run(3);
+        Check(Row(25).Contains("ｹｼﾏｽｶ?"), "DEL のくり返しでは答えにならない");
+        Key((byte)'n');
+        Run(3);
+        Check(Text(files["AIRDESK.CAT"]) == cat && files.ContainsKey("AIRDECK.APP") && Row(25).Contains("DEL ｻｸｼﾞｮ") && !exited, "Y 以外ならやめる: " + Row(25).Trim());
+        Key(0x7F);
+        Run(3);
+        Key((byte)'y');
+        Run(5);
+        Check(Text(files["AIRDESK.CAT"]) == Cat("", 0, Apps[0], Apps[2], Apps[3]), "Y で AIRDESK.CAT から外す: " + Text(files["AIRDESK.CAT"]).Replace("\r\n", "|"));
+        Check(!files.ContainsKey("AIRDECK.APP") && files.ContainsKey("AIRDECK.BIN") && files.ContainsKey("KEYCHK.APP") && files.ContainsKey("AIRFRAME.APP"), "<ID>.APP だけ消し、アプリのファイルは残す");
+        Check(Row(9).Contains("AirFrame") && (gat[9, 6] & 15) == 13 && Row(6).Substring(66, 11) == "ｱﾌﾟﾘ:   3 ｺ" && Row(25).Contains("DEL ｻｸｼﾞｮ"), "一覧を描き直し、カーソルは同じ位置: " + Row(9).Trim());
+        Png("launcher-del-done.png");
+        Stick(5);
+        Key(0x7F); Run(3); Key((byte)'Y'); Run(5);
+        Check(!Text(files["AIRDESK.CAT"]).Contains("KEYCHK") && !files.ContainsKey("KEYCHK.APP") && (gat[9, 6] & 15) == 13 && Row(9).Contains("AirFrame") && Row(10).Trim() == "",
+              "最後のアプリを外すとカーソルは 1 つ上: " + Row(9).Trim());
+        Key(0x7F); Run(3); Key((byte)'y'); Run(5);
+        Key(0x7F); Run(3); Key((byte)'y'); Run(5);
+        Check(Text(files["AIRDESK.CAT"]) == Cat("", 0) && Row(11).Contains("ｱﾌﾟﾘｶﾞ ﾄｳﾛｸｻﾚﾃｲﾏｾﾝ") && !exited, "全部外すと案内を出す");
+        Key(0x7F); Run(3);
+        Check(!Row(25).Contains("ｹｼﾏｽｶ"), "アプリがなければ DEL は何もしない");
+        var many20 = Enumerable.Range(1, 20).Select(i => "APP" + i + ",ｱﾌﾟﾘ " + i).ToArray();
+        Boot(Cat("", 0, many20));
+        Run(30);
+        for (int i = 0; i < 19; i++) Stick(5);
+        Key(0x7F); Run(3); Key((byte)'y'); Run(5);
+        Check(Row(23).Contains("ｱﾌﾟﾘ 19") && (gat[23, 6] & 15) == 13 && Row(8).Contains("ｱﾌﾟﾘ 4"), "スクロールしていても下が空かない: " + Row(8).Trim() + " / " + Row(23).Trim());
+
         // ---- 一覧がスクロールする
         var many = Enumerable.Range(1, 20).Select(i => "APP" + i + ",ｱﾌﾟﾘ " + i).ToArray();
         Boot(Cat("", 0, many));
@@ -503,6 +544,7 @@ public static class LaunchEmu
                 cpu.A = 0;
                 break;
             case 0x10: cpu.A = 0; break;
+            case 0x13: cpu.A = (byte)(files.Remove(FcbName(fcb)) ? 0 : 0xFF); break;   // 消す
             case 0x16: files[FcbName(fcb)] = new byte[0]; cpu.Mem[fcb + 0x0E] = 128; cpu.Mem[fcb + 0x0F] = 0; cpu.A = 0; break;
             case 0x19: cpu.A = 0; break;
             case 0x1A: dta = cpu.DE; break;

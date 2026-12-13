@@ -237,7 +237,76 @@ loop:   ei
         jp z,go_sel
         cp ' '
         jp z,go_sel
+        cp 7Fh                  ; DEL = 選んでいるアプリを一覧から外す
+        jp z,go_del
         jp loop
+
+; DEL: 確かめてから、選んでいるアプリを一覧から外す (PC の「外す」と同じ: AIRDESK.CAT の行と <ID>.APP を消す。アプリのファイルは残す)
+go_del: ld a,(cur)
+        call app_ptrs           ; HL = ID、DE = タイトル
+        push de
+        ld de,delid
+        ld b,8
+        call strncpy
+        pop de
+        call split              ; -> namebuf
+        call bar_clear
+        ld bc,1 * 256 + 25
+        ld a,A_CLK
+        call at
+        ld hl,namebuf
+        call text
+        ld hl,s_delq
+        call text
+        ld hl,delkeys
+        call keybar.l
+        call KILBUF
+.w:     ei
+        halt
+        call CHSNS
+        jr z,.w
+        call CHGET
+        cp 7Fh                  ; DEL を押したままのくり返しは数えない
+        jr z,.w
+        and 0DFh
+        cp 'Y'
+        jr z,.yes
+        call bar_clear
+        call draw_keys
+        call draw_ip
+        jp loop
+.yes:   call cat_del
+        ld a,(napps)            ; 最後のアプリを外したら、カーソルは 1 つ上へ
+        dec a
+        ld hl,cur
+        cp (hl)
+        jr nz,.r
+        or a
+        jr z,.r
+        dec (hl)
+.r:     call cat_load
+        call sdc_load
+        ld a,(napps)            ; 一覧が短くなって下が空くなら上へずらす
+        sub LROWS
+        jr nc,.t
+        xor a
+.t:     ld hl,top
+        cp (hl)
+        jr nc,.d
+        ld (hl),a
+.d:     ld a,(napps)
+        or a
+        jr nz,.da
+        ld (cur),a
+.da:    call draw_all
+        jp loop
+
+; 25 行目 (キーの説明と右下) を消す
+bar_clear:
+        ld bc,0 * 256 + 25
+        ld de,COLS * 256 + 1
+        ld a,NAVY
+        jp fillcells
 
 go_dos: ld a,3
         ld (r_code),a
@@ -2117,6 +2186,120 @@ cat_load:
 .done:  or a
         ret
 
+; AIRDESK.CAT から ID が delid の行を外して書き直し、<delid>.APP を消す (行がなければ .APP だけ消す)
+;  一覧 (app_id など) は catbuf を指しているので、このあと cat_load で読み直すこと
+cat_del:
+        ld hl,n_cat
+        call f_open
+        ret nz
+        ld de,catbuf
+        ld hl,CATMAX
+        call f_read
+        push hl
+        call f_close
+        pop bc
+        ld hl,catbuf
+        add hl,bc
+        ld (hl),0
+        ld (catend),hl
+        ld hl,catbuf
+        call nextline           ; AIRDESK1
+        call nextline           ; 前の版の自動起動の ID
+        call nextline           ; 前の版の待ち秒数
+.l:     ld a,(hl)
+        or a
+        jr z,.app               ; 見つからない (PC が先に外した)
+        push hl
+        ld de,delid
+.c:     ld a,(de)
+        or a
+        jr z,.e
+        cp (hl)
+        jr nz,.no
+        inc hl
+        inc de
+        jr .c
+.e:     ld a,(hl)
+        cp ','
+        jr z,.hit
+.no:    pop hl
+        call nextline
+        jr .l
+.hit:   pop hl
+        ld (dl_s),hl
+        call nextline
+        ld (dl_n),hl
+        ex de,hl
+        ld hl,(catend)
+        or a
+        sbc hl,de
+        inc hl                  ; 終わりの 0 も
+        ld b,h
+        ld c,l
+        ld hl,(dl_n)
+        ld de,(dl_s)
+        ldir                    ; 後ろを詰める
+        ld hl,(dl_n)
+        ld de,(dl_s)
+        or a
+        sbc hl,de
+        ex de,hl                ; DE = 外した行の長さ
+        ld hl,(catend)
+        or a
+        sbc hl,de
+        ld de,catbuf
+        or a
+        sbc hl,de               ; HL = 新しい長さ
+        push hl
+        ld hl,n_cat
+        call f_create
+        pop hl
+        jr nz,.app
+        push hl
+        ld de,catbuf
+        ld c,1Ah
+        call AQ_BDOS
+        pop hl
+        ld de,fcb
+        ld c,26h
+        call AQ_BDOS
+        call f_close
+.app:   ld hl,namebuf           ; "<ID>     APP" (11 文字)
+        ld b,11
+.sp:    ld (hl),' '
+        inc hl
+        djnz .sp
+        ld hl,delid
+        ld de,namebuf
+.i:     ld a,(hl)
+        or a
+        jr z,.x
+        ld (de),a
+        inc hl
+        inc de
+        jr .i
+.x:     ld hl,s_app
+        ld de,namebuf + 8
+        ld bc,3
+        ldir
+        call aq_flush
+        ld hl,namebuf
+        call f_name
+        ld de,fcb
+        ld c,13h
+        call AQ_BDOS
+        jp aq_flush
+
+; HL を次の行の先頭へ (0 の上では止まる)
+nextline:
+        ld a,(hl)
+        or a
+        ret z
+        inc hl
+        cp 10
+        ret z
+        jr nextline
+
 ; HL から 1 行: DE = 行の先頭、行末 (CR / LF / 1Ah) を 0 にして HL は次の行へ
 getline:
         ld d,h
@@ -2163,6 +2346,11 @@ f_open: call aq_flush           ; DOS2 の覚えを捨ててから (PC が書き
         ld de,fcb
         ld c,0Fh
         jr f_go
+f_create:
+        call aq_flush
+        call f_name
+        ld de,fcb
+        ld c,16h
 f_go:   call AQ_BDOS
         or a
         ret nz
@@ -3256,7 +3444,13 @@ keys:   db "RET", 0, " ｷﾄﾞｳ ", 0
         db G_UPA, G_DNA, 0, " ｾﾝﾀｸ ", 0
         db "ESC", 0, " BASIC ", 0
         db "D", 0, " DOS ", 0
+        db "DEL", 0, " ｻｸｼﾞｮ ", 0
         db 0
+s_delq: db " ｦ ｲﾁﾗﾝｶﾗ ｹｼﾏｽｶ?  ", 0
+delkeys: db "Y", 0, " ﾊｲ ", 0
+        db "N", 0, " ｲｲｴ ", 0
+        db 0
+s_app:  db "APP"
 s_tcpip: db "TCP/IP", 0
 s_ip:   db "IP ", 0
 s_c_where: db "ﾊﾞｼｮ ", 0
@@ -3485,6 +3679,10 @@ dtab:   ds MAXDRV * DRVSZ
 app_id: ds MAXAPP * 2
 app_ti: ds MAXAPP * 2
 app_loc: ds MAXAPP * 2          ; AIRDESK.CAT の 3 つ目の欄 (場所。なければ 0)
+delid:  ds 9                    ; DEL で外すアプリの ID
+dl_s:   dw 0
+dl_n:   dw 0
+catend: dw 0
 fs_end:
         assert fs_end <= MEMTOP             ; MEMTOP-MEMTOP+1 (BASIC との受け渡し) は使わない
         org 0C200h              ; 作業領域 (ページ 3。電源 ON のときのメモリの上限は DE6Fh、SD Mapper を挿すと D811h)
