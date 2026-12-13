@@ -6,6 +6,7 @@
 ;  終わると 9002h に結果を置いて BASIC に戻る:
 ;     0 = ESC (BASIC へ)、1 = アプリを起動 (9003h に ID、900Ch にタイトル、どちらも 0 で終わる)、
 ;     2 = AIRDESK.CAT がない
+;     3 = D キー (MSX-DOS を起動する)
 ;
 ;  画面: 512x212 ドット・16 色に、6x8 ドットの文字で 85 桁 x 26 行 (FD 風)。
 ;        文字は MSX の文字 (CGTABL) を RAM に写し、01h-1Fh を罫線・アイコンに置き換えて使う。
@@ -60,6 +61,7 @@ NAVY        equ 4
 CYAN        equ 7
 YELLOW      equ 11
 MAGENTA     equ 13
+GREEN       equ 3           ; SD カードのアプリ
 GRAY        equ 14
 WHITE       equ 15
 A_TXT       equ WHITE * 16 + NAVY
@@ -97,7 +99,8 @@ G_DNA       equ 18h         ; ↓
 G_DOC       equ 19h         ; 書類 (BAS)
 G_DISK      equ 1Ah         ; フロッピー (DSK)
 G_CHIP      equ 1Bh         ; カートリッジ (ROM)
-NGLYPH      equ 1Bh
+G_SD        equ 1Ch         ; SD カード
+NGLYPH      equ 1Ch
 MEMTOP      equ 0BFF0h      ; AIRDESK.BAS が電源 ON のときのメモリの上限を置く (BFF0h-BFF1h)。CLEAR の前に書くので、メモリの上限のすぐ下 (Disk BASIC のファイルバッファ・文字列・スタック) は避け、ページ 2 の作業領域の後ろにする
 
 ; 診断版 (SD Mapper を挿すと止まる・リセットする原因を探すため。アプリには入れない):
@@ -225,6 +228,9 @@ loop:   ei
         cp 27
         jp z,quit
         ld b,a
+        and 0DFh
+        cp 'D'                 ; D = MSX-DOS を起動 (AIRDESK.BAS が起動する)
+        jp z,go_dos
         ld a,(napps)
         or a
         jp z,loop
@@ -238,6 +244,10 @@ loop:   ei
         jp nz,loop
         call toggle_auto
         jp loop
+
+go_dos: ld a,3
+        ld (r_code),a
+        jp quit
 
 go_sel: ld a,(napps)
         or a
@@ -396,6 +406,9 @@ cur_down:
         cp (hl)
         ret nc
 cur_move:
+        call cur_move0
+        jp draw_ip              ; 右下の場所も選んだアプリに合わせる
+cur_move0:
         ld b,a
         ld a,(cur)
         ld (oldcur),a
@@ -895,7 +908,29 @@ draw_row:
         call rowat
         ld a,G_STAR
         call chr
-.icon:  pop de
+.icon:  ; 場所で色と印を変える (ESERAMair = 今までどおり、SD カード = 緑の「SD」、SD カードの DSK = 黄の「DK」)
+        ld a,(rowapp)
+        call loc_of
+        ld (rowk),a
+        call kind_fg
+        ld (rowfg),a
+        ld a,(rowy)
+        ld c,a
+        ld b,4
+        ld a,(rowk)
+        call kind_mark          ; -> A = 印 (なければ Z)
+        jr z,.ic
+        ld (tmp),a
+        ld a,(rowfg)
+        call rowat
+        ld a,(tmp)
+        call chr
+        pop de
+        pop hl
+        push hl
+        push de
+        jr .nm
+.ic:    pop de
         pop hl
         push hl
         push de
@@ -908,12 +943,12 @@ draw_row:
         call rowat
         pop af
         call chr
-        pop de
+.nm:    pop de
         call split
         ld a,(rowy)
         ld c,a
         ld b,6
-        ld a,WHITE * 16
+        ld a,(rowfg)
         call rowat
         ld hl,namebuf
         ld b,24
@@ -921,23 +956,99 @@ draw_row:
         ld a,(rowy)
         ld c,a
         ld b,31
-        ld a,WHITE * 16
+        ld a,(rowfg)
         call rowat
         ld hl,descbuf
         ld b,34
         call textn
-        pop hl
+        ; 場所 (A: / SD / DSK) と ID
+        ld a,(rowk)
+        call kind_pre
+        push hl
         ld a,(rowy)
         ld c,a
         ld b,66
+        call id_fg
+        call rowat
+        pop hl
+        ld b,4
+        call textn
+        pop hl
+        ld a,(rowy)
+        ld c,a
+        ld b,70
+        call id_fg
+        call rowat
+        ld b,8
+        jp textn
+
+; 一覧の ID と場所の色 (ESERAMair のアプリは灰、選んでいれば白。SD カードのものはその色)
+id_fg:  ld a,(rowk)
+        cp 'S'
+        jr z,.k
+        cp 'D'
+        jr z,.k
         ld a,(rowbg)
         cp MAGENTA
         ld a,GRAY * 16
-        jr nz,.id
+        ret nz
         ld a,WHITE * 16
-.id:    call rowat
-        ld b,8
-        jp textn
+        ret
+.k:     ld a,(rowfg)
+        ret
+
+; 場所の種類 A -> A = 文字の色 (上位 4 ビット)
+kind_fg:
+        cp 'S'
+        ld a,GREEN * 16
+        ret z
+        ld a,(rowk)
+        cp 'D'
+        ld a,YELLOW * 16
+        ret z
+        ld a,WHITE * 16
+        ret
+
+; 場所の種類 A -> A = アイコンの欄に出す印 (ESERAMair のもの・作業フォルダは Z = アイコンのまま)
+kind_mark:
+        cp 'S'
+        ld a,G_SD
+        jr z,.y
+        ld a,(rowk)
+        cp 'D'
+        ld a,G_DISK
+        jr z,.y
+        xor a
+        ret
+.y:     or a                    ; NZ
+        ret
+
+; 場所の種類 A -> HL = ID の前に出す文字
+kind_pre:
+        ld hl,s_p_sd
+        cp 'S'
+        ret z
+        ld hl,s_p_dsk
+        cp 'D'
+        ret z
+        ld hl,s_p_a
+        ret
+
+; A 番のアプリの場所 -> HL = 場所の欄 (1 文字目が種類)、A = 種類 (欄がなければ 0 で Z)
+loc_of: ld l,a
+        ld h,0
+        add hl,hl
+        ld de,app_loc
+        add hl,de
+        ld a,(hl)
+        inc hl
+        ld h,(hl)
+        ld l,a
+        or h
+        ret z
+        ld a,(hl)
+        or a
+        ret
 
 ; 行の背景色 (rowbg) と前景 A (上位 4 ビット) で (B, C) に
 rowat:  ld e,a
@@ -1000,9 +1111,66 @@ keybar: push hl
         pop hl
         jr .l
 
-; 25 行目の右端: ESERAMair の IP アドレス (わからなければ出さない)
+; 25 行目の右端: 選んでいるアプリが SD カードのものならその場所、ほかは ESERAMair の IP アドレス (わからなければ出さない)
+;  キーの説明は 56 桁目までなので、58 桁目から右を使う
 draw_ip:
-        ld hl,ipbuf
+        ld bc,58 * 256 + 25
+        ld de,(COLS - 58) * 256 + 1
+        ld a,NAVY
+        call fillcells
+        ld a,(napps)
+        or a
+        jr z,.ip
+        ld a,(cur)
+        call loc_of
+        jr z,.ip
+        ld (rowk),a
+        inc hl                  ; パス
+        ld (tmpp2),hl
+        ld hl,s_c_where
+        cp 'W'
+        jr nz,.lb
+        ld hl,s_c_work
+.lb:    ld (tmpp),hl
+        call strlen             ; C = 見出しの長さ
+        ld a,COLS - 59          ; 58-83 桁の 26 桁に収める
+        sub c
+        ld d,a                  ; D = パスに使える桁数
+        ld hl,(tmpp2)
+        call strlen             ; C = パスの長さ (HL は終わりの 0)
+        ld a,d
+        cp c
+        jr nc,.fit
+        ld e,d                  ; 長すぎる: 後ろの D 文字だけ出す
+        ld d,0
+        or a
+        sbc hl,de
+        ld (tmpp2),hl
+.fit:   ld hl,(tmpp)
+        call strlen
+        ld b,c
+        ld hl,(tmpp2)
+        call strlen
+        ld a,b
+        add a,c
+        ld b,a
+        ld a,COLS - 1
+        sub b
+        ld b,a
+        ld c,25
+        ld a,A_LBL
+        call at
+        ld hl,(tmpp)
+        call text
+        ld a,(rowk)
+        cp 'D'
+        ld a,YELLOW * 16 + NAVY
+        jr z,.pc
+        ld a,GREEN * 16 + NAVY
+.pc:    ld (tattr),a
+        ld hl,(tmpp2)
+        jp text
+.ip:    ld hl,ipbuf
         ld a,(hl)
         or a
         ret z
@@ -1951,6 +2119,24 @@ cat_load:
         ld (hl),e
         inc hl
         ld (hl),d
+        ; 3 つ目の欄 = 場所 (なければ 0): 1 文字目が種類 (S = SD カードのアプリ、D = SD カードの DSK、W = SD カードの作業フォルダ)、続きがパス
+        ex de,hl
+        ld de,0
+.lc:    ld a,(hl)
+        or a
+        jr z,.ls
+        cp ','
+        jr z,.lf
+        inc hl
+        jr .lc
+.lf:    ld (hl),0
+        inc hl
+        ex de,hl
+.ls:    ld hl,app_loc
+        add hl,bc
+        ld (hl),e
+        inc hl
+        ld (hl),d
         ld hl,napps
         inc (hl)
 .skip:  pop hl
@@ -2019,9 +2205,21 @@ cat_save:
         ld (de),a
         inc de
         pop hl
-        ld b,100
+        ld b,70
         call strncpy
-        ex de,hl
+        pop bc                  ; 場所の欄も残す (PC が書いたもの)
+        push bc
+        push de
+        ld a,c
+        call loc_of
+        pop de
+        jr z,.nl
+        ld a,','
+        ld (de),a
+        inc de
+        ld b,90
+        call strncpy
+.nl:    ex de,hl
         ld (hl),13
         inc hl
         ld (hl),10
@@ -3113,6 +3311,7 @@ glyphs: ; 01h- (6 ドット幅: ビット 7-2)
         db 0F0h,98h,0F8h,88h,0F8h,88h,0F8h,00h  ; 書類
         db 0F8h,0D8h,0F8h,0F8h,88h,88h,0F8h,00h ; フロッピー
         db 0F8h,88h,0A8h,88h,0F8h,70h,70h,00h   ; カートリッジ
+        db 0F0h,0A8h,0ACh,84h,84h,84h,0FCh,00h  ; SD カード
 
 pow10:  dd 10000000, 1000000, 100000, 10000, 1000, 100, 10, 1
 
@@ -3165,12 +3364,18 @@ s_id_frame: db "AIRFRAME", 0
 s_id_key: db "KEYCHK", 0
 keys:   db "RET", 0, " ｷﾄﾞｳ ", 0
         db G_UPA, G_DNA, 0, " ｾﾝﾀｸ ", 0
-        db "A", 0, " ｼﾞﾄﾞｳｷﾄﾞｳ ", 0
+        db "A", 0, " ｼﾞﾄﾞｳ ", 0
         db G_LEFT, G_RIGHT, 0, " ﾏﾁｼﾞｶﾝ ", 0
         db "ESC", 0, " BASIC ", 0
+        db "D", 0, " DOS ", 0
         db 0
 s_tcpip: db "TCP/IP", 0
 s_ip:   db "IP ", 0
+s_c_where: db "ﾊﾞｼｮ ", 0
+s_c_work: db "ｻｷﾞｮｳ ", 0
+s_p_a:  db "A:", 0
+s_p_sd: db "SD", 0
+s_p_dsk: db "DSK", 0
 s_q_hold: db "HOLD", 0
 s_q_quit: db "QUIT", 0
 s_q_time: db "TIME", 0
@@ -3388,10 +3593,11 @@ diskname: ds 18
 drvstr: ds 70
 slotstr: ds 70
 linebuf: ds 90
-wline:  ds 120
+wline:  ds 176                  ; AIRDESK.CAT の 1 行 (ID 8 + タイトル 70 + 場所 90 + 区切り) も入る
 dtab:   ds MAXDRV * DRVSZ
 app_id: ds MAXAPP * 2
 app_ti: ds MAXAPP * 2
+app_loc: ds MAXAPP * 2          ; AIRDESK.CAT の 3 つ目の欄 (場所。なければ 0)
 fs_end:
         assert fs_end <= MEMTOP             ; MEMTOP-MEMTOP+1 (BASIC との受け渡し) は使わない
         org 0C200h              ; 作業領域 (ページ 3。電源 ON のときのメモリの上限は DE6Fh、SD Mapper を挿すと D811h)
@@ -3418,6 +3624,10 @@ rfont:  dw 0
 rowapp: db 0
 rowy:   db 0
 rowbg:  db 0
+rowk:   db 0                    ; 場所の種類 (0 / S / D / W)
+rowfg:  db 0
+tmpp:   dw 0
+tmpp2:  dw 0
 curdrv: db 0
 capok:  db 0
 spc:    db 0

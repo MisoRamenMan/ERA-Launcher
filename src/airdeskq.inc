@@ -286,13 +286,16 @@ aq_flush:
         ret
 
 ; HL = 11 文字のファイル名 -> FCB を作り、DE = FCB
+;  ドライブは A: (ESERAMair) に決めておく。SD カードのフォルダに移って動くアプリ (ランチャーの「SD カードへ移す」) でも、
+;  PC が ESERAMair に書いた依頼を読めるように
 aq_fcb:
         ld      de,aq_fcbuf
-        xor     a
+        ld      a,1
         ld      (de),a
         inc     de
         ld      bc,11
         ldir
+        xor     a
         ld      b,37 - 12
 .z:     ld      (de),a
         inc     de

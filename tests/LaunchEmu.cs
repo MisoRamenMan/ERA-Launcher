@@ -179,6 +179,12 @@ public static class LaunchEmu
         Key(27);
         Run(3);
         Check(exited && Mem(0x9002) == 0, "ESC で BASIC に戻る");
+        Boot(Cat("", 0));
+        Run(30);
+        Check(Row(25).Contains("D DOS") && Row(25).IndexOf("D DOS") > Row(25).IndexOf("ESC BASIC"), "キーの説明の BASIC の隣に D DOS: " + Row(25).Trim());
+        Key((byte)'d');
+        Run(3);
+        Check(exited && Mem(0x9002) == 3, "D で MSX-DOS を起動する (アプリがなくても): " + Mem(0x9002));
 
         // ---- 一覧がスクロールする
         var many = Enumerable.Range(1, 20).Select(i => "APP" + i + ",ｱﾌﾟﾘ " + i).ToArray();
@@ -188,6 +194,34 @@ public static class LaunchEmu
         for (int i = 0; i < 17; i++) Stick(5);
         Check(Row(23).Contains("ｱﾌﾟﾘ 18") && Row(8).Contains("ｱﾌﾟﾘ 3") && gch[8, 83] == 0x0B, "スクロール: " + Row(23).Trim());
         Png("launcher-scroll.png");
+
+        // ---- SD カードのアプリ (AIRDESK.CAT の 3 つ目の欄 = 場所)
+        Boot(Cat("", 0, "DRIVES,ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ", "GARDEN,GARDEN  ﾃｽﾄ ﾃﾞｰﾀ,SB:\\APPS\\GARDEN", "AURYN,AURYN,DB:\\GAMES\\AURYN.DSK",
+                     "AF,AirFrame,WB:\\APPS\\AF", "LONG,Long,SB:\\APPS\\VERYLONG\\SUBFOLDR\\DEEPER\\X.BAS"));
+        Run(30);
+        Check(Row(8).Substring(66, 12) == "A:  DRIVES  " && (gat[8, 6] >> 4) == 15, "ESERAMair のアプリは今までどおり (ID の前に A:): " + Row(8).Substring(60).Trim());
+        Check(gch[9, 4] == 0x1C && Row(9)[5] == ' ' && Row(9).Substring(6, 6) == "GARDEN" && Row(9).Contains("ﾃｽﾄ ﾃﾞｰﾀ") && Row(9).Substring(66, 12) == "SD  GARDEN  "
+              && (gat[9, 4] >> 4) == 3 && (gat[9, 6] >> 4) == 3 && (gat[9, 66] >> 4) == 3, "SD カードのアプリは緑で、SD カードの印: " + Row(9).Trim());
+        Check(gch[10, 4] == 0x1A && Row(10).Substring(66, 12) == "DSK AURYN   " && (gat[10, 6] >> 4) == 11, "SD カードの DSK は黄で、フロッピーの印: " + Row(10).Trim());
+        Check(Row(11).Substring(66, 12) == "A:  AF      " && (gat[11, 6] >> 4) == 15, "作業フォルダのアプリは ESERAMair のアプリの表示: " + Row(11).Trim());
+        Check(!Row(9).Contains(",") && !Row(9).Contains("APPS"), "場所の欄はタイトルに出さない");
+        Check(!Row(25).Contains("ﾊﾞｼｮ"), "ESERAMair のアプリを選んでいるときは場所を出さない");
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ B:\\APPS\\GARDEN") && Row(25).Length - Row(25).TrimEnd().Length == 1 && (gat[25, 83] >> 4) == 3, "SD カードのアプリを選ぶと右下に場所: " + Row(25).Trim());
+        Png("launcher-sd.png");
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ B:\\GAMES\\AURYN.DSK") && (gat[25, 83] >> 4) == 11, "DSK は黄で場所: " + Row(25).Trim());
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ｻｷﾞｮｳ B:\\APPS\\AF") && !Row(25).Contains("GAMES"), "作業フォルダ: " + Row(25).Trim());
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ " + "B:\\APPS\\VERYLONG\\SUBFOLDR\\DEEPER\\X.BAS".Substring(38 - 21)) && Row(25).Substring(0, 55).Contains("ESC BASIC"),
+              "長い場所は後ろだけ出して、キーの説明に重ねない: " + Row(25).Trim());
+        Stick(1); Stick(1); Stick(1);
+        Key((byte)'a');
+        Run(3);
+        Check(Text(files["AIRDESK.CAT"]) == Cat("GARDEN", 0, "DRIVES,ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ", "GARDEN,GARDEN  ﾃｽﾄ ﾃﾞｰﾀ,SB:\\APPS\\GARDEN", "AURYN,AURYN,DB:\\GAMES\\AURYN.DSK",
+                     "AF,AirFrame,WB:\\APPS\\AF", "LONG,Long,SB:\\APPS\\VERYLONG\\SUBFOLDR\\DEEPER\\X.BAS"), "A で保存しても場所の欄は残す: " + Text(files["AIRDESK.CAT"]).Replace("\r\n", " / "));
+        Check(!Row(25).Contains("IP ") && Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ B:\\APPS\\GARDEN"), "描き直しても右下は選んだアプリの場所");
 
         // ---- アプリがないとき・AIRDESK.CAT がないとき
         Boot(Cat("", 0));
