@@ -218,9 +218,14 @@ public static class SdEmu
         dirs.Remove("B:\\DSK");
 
         // ---- QUIT
+        var hello = Ask("HELLO")[0].Split(' ');
+        files.Remove("A:\\AIRDESK.SDC");
         Check(Ask("QUIT")[0] == "BYE", "QUIT -> BYE");
         RunUntil(() => exited);
         Check(exited, "QUIT で BASIC に戻る");
+        string sdc = files.ContainsKey("A:\\AIRDESK.SDC") ? Encoding.ASCII.GetString(files["A:\\AIRDESK.SDC"]) : "(なし)";
+        Check(sdc == "B: " + (long.Parse(hello[3]) >> 10) + " " + (long.Parse(hello[4]) >> 10) + "\r\n" && handles.Count == 0,
+              "終わるとき A:\\AIRDESK.SDC に SD カードのドライブと空き・全体 (MB) を書く (ランチャーの 6 行目): " + sdc.Trim());
         Check(highWrites == 0, "D600h-EEFFh には書かない" + (highWrites > 0 ? " (" + highAddr.ToString("X4") + ")" : ""));
         Check(gdrvrCalls == 0, "_GDRVR は呼ばない");
 
@@ -230,6 +235,8 @@ public static class SdEmu
         keys.Enqueue(0x1B);
         Run(10);
         Check(exited && state == 0, "ESC で終わる (待ち受けも捨てる)");
+
+        Check(files.ContainsKey("A:\\AIRDESK.SDC"), "ESC で終わっても AIRDESK.SDC を書く");
 
         // ---- PC からの QUIT (AIRDESK.REQ)
         Boot(true);
@@ -250,6 +257,7 @@ public static class SdEmu
         keys.Enqueue((byte)' ');
         Run(5);
         Check(exited, "キーで終わる");
+        Check(!files.ContainsKey("A:\\AIRDESK.SDC"), "空きを数える前に終わったら AIRDESK.SDC は書かない");
     }
 
     // ---------------------------------------------------------------- PC の SdLink と本物の TCP (127.0.0.1) でつなぐ
@@ -321,6 +329,16 @@ public static class SdEmu
             sd.Delete("GAMES\\BIG.BIN");
             sd.RemoveDir("GAMES");
             Check(!dirs.Contains("B:\\GAMES") && files.Keys.All(k => !k.StartsWith("B:")), "PC: Delete と RemoveDir");
+            // フォルダを中身ごと消す (PC の「消す…」と同じ順: Tree の順に消してから、そのフォルダ)
+            sd.EnsureDirs("APPS\\KEYCHK\\SUB");
+            sd.Put("APPS\\KEYCHK\\AIRDESK.BAS", new byte[10], null);
+            sd.Put("APPS\\KEYCHK\\SUB\\T.DAT", new byte[20], null);
+            var tree = sd.Tree("APPS\\KEYCHK");
+            Check(tree.Count == 3 && tree.FindIndex(x => x.Name == "APPS\\KEYCHK\\SUB\\T.DAT") < tree.FindIndex(x => x.Name == "APPS\\KEYCHK\\SUB"), "PC: Tree (中のものが先): " + string.Join(" ", tree.Select(x => x.Name)));
+            foreach (var x in tree) { if (x.Dir) sd.RemoveDir(x.Name); else sd.Delete(x.Name); }
+            sd.RemoveDir("APPS\\KEYCHK");
+            sd.RemoveDir("APPS");
+            Check(!dirs.Any(dn => dn.StartsWith("B:\\APPS")) && files.Keys.All(k => !k.StartsWith("B:")), "PC: フォルダを中身ごと消す");
             sd.Dispose();
             // 切ったあと、MSX はもう一度待ち受け、またつなげる
             System.Threading.Thread.Sleep(300);
@@ -332,7 +350,30 @@ public static class SdEmu
         }
         finally { stop = true; th.Join(5000); listener.Stop(); }
         if (emuErr != null) throw emuErr;
-        Check(SdLink.BootLine("B:", "GAMES\\x.bas") == "RUN\"B:\\GAMES\\X.BAS\"" && SdLink.BootLine("B:", "a.bin") == "CLEAR 200,&HBFFF:BLOAD\"B:\\A.BIN\",R" && SdLink.BootLine("B:", "a.rom") == null, "PC: 起動の行");
+        Check(SdLink.BootLine("B:", "GAMES\\x.bas") == "CALL CHDRV(\"B:\"):CALL CHDIR(\"\\GAMES\"):RUN\"X.BAS\""
+           && SdLink.BootLine("B:", "a.bin") == "CALL CHDRV(\"B:\"):CALL CHDIR(\"\\\"):CLEAR 200,&HBFFF:BLOAD\"A.BIN\",R"
+           && SdLink.BootLine("B:", "SOFARUN\\sofarun.com") == "CALL CHDRV(\"B:\"):CALL CHDIR(\"\\SOFARUN\"):CALL SYSTEM(\"SOFARUN\")"
+           && SdLink.BootLine("B:", "a.rom") == null, "PC: 起動の行 (今いる場所をファイルのフォルダにしてから)");
+        // SD カードに置くアプリ
+        Check(SdApps.Wrap("B:\\APPS\\AF", "CLEAR 200,&HA000:BLOAD\"AIRFRAME.BIN\",R", true) == "CALL CHDRV(\"B:\"):CALL CHDIR(\"\\APPS\\AF\"):CLEAR 200,&HA000:BLOAD\"A:AIRFRAME.BIN\",R"
+           && SdApps.Wrap("B:\\APPS\\G", "RUN \"G.BAS\"", true).EndsWith("RUN \"A:G.BAS\"")
+           && SdApps.Wrap("B:\\APPS\\G", "RUN\"C:X.BAS\"", true).EndsWith("RUN\"C:X.BAS\"")
+           && SdApps.Wrap("B:\\APPS\\G", "BLOAD\"G.BIN\",R", false).EndsWith(":BLOAD\"G.BIN\",R"), "PC: SD 作業フォルダの起動の行 (自分のファイルに A: を付ける)");
+        Check(SdApps.Rel("cybermem") == "APPS\\CYBERMEM" && SdApps.Rel("X", "GAMES\\MSX2\\") == "GAMES\\MSX2\\X" && SdApps.Rel("X", "") == "X"
+           && SdApps.RelOf("B:\\GAMES\\X") == "GAMES\\X", "PC: 移す先のフォルダ");
+        string stub = Encoding.ASCII.GetString(SdApps.ReturnStub());
+        Check(stub.StartsWith("10 CALL CHDRV(\"A:\")") && stub.Contains("RUN \"AIRDESK.BAS\""), "PC: SD のフォルダの AIRDESK.BAS は A: のランチャーに戻る");
+        Check(SdApps.GuessLoc("10 CALL MAPDRV(\"A:\",\"B:\\GAMES\\AURYN.DSK\"):RUN\"A:AUTOEXEC.BAS\"\r\n20 ...") == "DB:\\GAMES\\AURYN.DSK"
+           && SdApps.GuessLoc("10 RUN\"B:\\GAMES\\X.BAS\"\r\n") == "SB:\\GAMES\\X.BAS"
+           && SdApps.GuessLoc("10 CLEAR 200,&HBFFF:BLOAD\"B:\\A.BIN\",R\r\n") == "SB:\\A.BIN"
+           && SdApps.GuessLoc("10 CLEAR 200,&HA000:BLOAD\"AIRFRAME.BIN\",R\r\n") == null, "PC: 前の版の起動ファイルから場所を見つける");
+        var cat = Catalog.Parse(Encoding.ASCII.GetBytes("AIRDESK1\r\n\r\n3\r\nAIRDECK,AirDeck  SCC\r\nAURYN,AURYN,DB:\\GAMES\\AURYN.DSK\r\n"));
+        Check(cat.Apps.Count == 2 && cat.Apps[0].Loc == "" && cat.Apps[1].Title == "AURYN" && cat.Apps[1].Kind == 'D' && cat.Apps[1].Where == "B:\\GAMES\\AURYN.DSK"
+           && Encoding.ASCII.GetString(cat.ToBytes()).Contains("AURYN,AURYN,DB:\\GAMES\\AURYN.DSK\r\nAIRDECK") == false
+           && Encoding.ASCII.GetString(cat.ToBytes()).EndsWith("AIRDECK,AirDeck  SCC\r\nAURYN,AURYN,DB:\\GAMES\\AURYN.DSK\r\n"), "PC: AIRDESK.CAT の場所の欄");
+        var sdDef = new AppDef { Id = "G", Title = "G", Boot = "RUN\"G.BAS\"", Loc = "SB:\\APPS\\G" };
+        string app = Encoding.ASCII.GetString(sdDef.Launcher());
+        Check(app.Contains("\r\n15 CALL CHDRV(\"A:\")\r\n20 ") && !Encoding.ASCII.GetString(new AppDef { Id = "G", Title = "G", Boot = "RUN\"G.BAS\"" }.Launcher()).Contains("15 "), "PC: SD カードのアプリの起動ファイルは戻ると A: に戻す");
         Check(SdLink.BootLine("B:", "DSK\\testdisk.dsk") == "CALL MAPDRV(\"A:\",\"B:\\DSK\\TESTDISK.DSK\"):RUN\"A:AUTOEXEC.BAS\"", "PC: DSK は A: に重ねて AUTOEXEC.BAS を動かす");
     }
 
@@ -713,7 +754,7 @@ public static class SdEmu
                     if (files.ContainsKey(p)) { if (handles.ContainsValue(p)) { cpu.A = 0xCA; break; } FreeChain(p); files.Remove(p); cpu.A = 0; break; }
                     if (dirs.Contains(p))
                     {
-                        if (dirs.Any(x => Parent(x) == p) || files.Keys.Any(x => Parent(x) == p)) { cpu.A = 0xB4; break; }   // .DIRNE
+                        if (dirs.Any(x => Parent(x) == p) || files.Keys.Any(x => Parent(x) == p)) { cpu.A = 0xD0; break; }   // .DIRNE
                         dirs.Remove(p); cpu.A = 0; break;
                     }
                     cpu.A = 0xD7;                           // .NOFIL

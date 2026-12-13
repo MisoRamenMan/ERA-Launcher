@@ -341,16 +341,18 @@ public static class MsxChars
 // ---------------------------------------------------------------- ランチャー
 public class ShelfApp
 {
-    public string Id, Title;
+    public string Id, Title, Loc = "";
+    // 場所 (AIRDESK.CAT の 3 つ目の欄): "" = ESERAMair、"S<パス>" = SD カードのアプリ (ファイルかフォルダ)、"D<パス>" = SD カードの DSK、
+    //  "W<パス>" = アプリは ESERAMair のまま、SD カードのフォルダを作業フォルダにする。MSX のランチャーは一覧の色と右下の表示に使う
+    public char Kind { get { return Loc.Length > 0 ? Loc[0] : ' '; } }
+    public string Where { get { return Loc.Length > 1 ? Loc.Substring(1) : ""; } }
 }
 
-// AIRDESK.CAT: 1 行目 AIRDESK1 / 2 行目 自動起動する ID (空 = しない) / 3 行目 待ち秒数 / 4 行目から "ID,タイトル"
+// AIRDESK.CAT: 1 行目 AIRDESK1 / 2・3 行目 前の版の自動起動の ID と待ち秒数 (2026-12-14 に自動起動をやめた。読み飛ばし、空と 0 を書く) / 4 行目から "ID,タイトル" か "ID,タイトル,場所" (ShelfApp.Loc)
 public class Catalog
 {
     public const string FileName = "AIRDESK.CAT";
     const string Magic = "AIRDESK1";
-    public string Auto = "";
-    public int Wait = 3;
     public List<ShelfApp> Apps = new List<ShelfApp>();
 
     public static Catalog Parse(byte[] b)
@@ -358,20 +360,22 @@ public class Catalog
         string t = MsxChars.Decode(b.Where(x => x != 0x1A).ToArray());
         var lines = t.Replace("\r\n", "\n").Split('\n');
         if (lines.Length < 3 || lines[0] != Magic) throw new Exception(FileName + " の形式が違います");
-        var c = new Catalog { Auto = lines[1].Trim() };
-        int w; c.Wait = int.TryParse(lines[2].Trim(), out w) ? w : 0;
+        var c = new Catalog();
         for (int i = 3; i < lines.Length; i++)
         {
             int p = lines[i].IndexOf(',');
-            if (p > 0) c.Apps.Add(new ShelfApp { Id = lines[i].Substring(0, p), Title = lines[i].Substring(p + 1) });
+            if (p <= 0) continue;
+            string rest = lines[i].Substring(p + 1);
+            int q = rest.IndexOf(',');      // タイトルには "," が使えないので、2 つ目の "," からが場所
+            c.Apps.Add(new ShelfApp { Id = lines[i].Substring(0, p), Title = q < 0 ? rest : rest.Substring(0, q), Loc = q < 0 ? "" : rest.Substring(q + 1).Trim() });
         }
         return c;
     }
 
     public byte[] ToBytes()
     {
-        var lines = new List<string> { Magic, Auto, Wait.ToString() };
-        lines.AddRange(Apps.Select(a => a.Id + "," + a.Title));
+        var lines = new List<string> { Magic, "", "0" };
+        lines.AddRange(Apps.Select(a => a.Id + "," + a.Title + (string.IsNullOrEmpty(a.Loc) ? "" : "," + a.Loc)));
         return MsxChars.Encode(string.Join("\r\n", lines) + "\r\n", FileName);   // MSX の文字コード (ひらがなも書ける)
     }
 
@@ -424,10 +428,11 @@ public class AppFile
 public class AppDef
 {
     public string Id, Title, Boot, Ini;
+    public string Loc = "";                // ShelfApp.Loc (ESERAMair のアプリは "")
     public bool Hidden;                     // ランチャーの一覧には出さない (PC から起動するだけのもの。アプリ定義の hidden=1)
     public List<AppFile> Files = new List<AppFile>();
 
-    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", Catalog.FileName };
+    static readonly string[] Reserved = { "AUTOEXEC.BAS", "AIRDESK.BAS", "AIRDESK.BIN", "AIRDESK.MEM", "AIRDESK.REQ", "AIRDESK.STS", "AIRDESK.SDC", Catalog.FileName };
 
     public static AppDef FromIni(string path)
     {
@@ -475,7 +480,8 @@ public class AppDef
     }
 
     // 起動用の小さな BASIC: アプリを起動し、BASIC に戻ってきたらランチャーに戻る
-    public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n" + ReturnLine, Id + " の boot"); }
+    //  SD カードのものは、起動の行で今いるドライブを SD カードにするので、戻ってきたら A: (ESERAMair) に戻す
+    public byte[] Launcher() { return MsxText.Basic("10 " + Boot + "\n" + (string.IsNullOrEmpty(Loc) ? "" : "15 CALL CHDRV(\"A:\")\n") + ReturnLine, Id + " の boot"); }
 
     // アプリから戻るときの行: アプリが CLEAR で下げたメモリの上限を、電源 ON のときの値 (AUTOEXEC.BAS が AIRDESK.MEM に書いておく) に戻してからランチャーを読む
     //  (戻さないと、大きくなったランチャーが入らず Out of memory になる。AIRDESK.MEM が読めなければそのまま戻る)
@@ -582,13 +588,20 @@ public class Shelf
         var cat = Read();
         if (cat == null) Write(new Catalog());
         else
-            // 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す
-            foreach (var id in cat.Apps.Select(x => x.Id))
+        {
+            // 登録済みのアプリの起動ファイルを、メモリを戻してから戻る形に直す。
+            //  場所の欄がない前の版で SD カードのものを登録していたら、起動ファイルから場所を入れる (ランチャーの一覧で色を変えるため)
+            bool locSet = false;
+            foreach (var a in cat.Apps)
             {
-                var b = c.GetFile(id + ".APP");
+                var b = c.GetFile(a.Id + ".APP");
                 var fixedApp = b == null ? null : AppDef.FixLauncher(b);
-                if (fixedApp != null) c.PutFile(id + ".APP", fixedApp);
+                if (fixedApp != null) c.PutFile(a.Id + ".APP", fixedApp);
+                string g = b == null || a.Loc.Length > 0 ? null : SdApps.GuessLoc(Encoding.GetEncoding(932).GetString(b));
+                if (g != null) { a.Loc = g; locSet = true; }
             }
+            if (locSet) Write(cat);
+        }
         if (RemovePcFolder()) msg += "前の版の PCﾌｫﾙﾀﾞ を外しました。";
         if (RemoveFddLink()) msg += "前の版の FDD リンクを外しました。";
         return msg;
@@ -603,7 +616,6 @@ public class Shelf
         var cat = Read();
         if (cat != null && cat.Apps.RemoveAll(a => a.Id == "AIRPC") > 0)
         {
-            if (cat.Auto == "AIRPC") cat.Auto = "";
             Write(cat);
             done = true;
         }
@@ -635,8 +647,8 @@ public class Shelf
             }
             c.PutFile(a.Id + ".APP", a.Launcher());
             var e = cat.Find(a.Id);
-            if (a.Hidden) { if (e != null) { cat.Apps.Remove(e); if (cat.Auto == a.Id) cat.Auto = ""; } }
-            else if (e != null) e.Title = a.Title; else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title });
+            if (a.Hidden) { if (e != null) cat.Apps.Remove(e); }
+            else if (e != null) { e.Title = a.Title; e.Loc = a.Loc ?? ""; } else cat.Apps.Add(new ShelfApp { Id = a.Id, Title = a.Title, Loc = a.Loc ?? "" });
         }
         Write(cat);
     }
@@ -659,19 +671,7 @@ public class Shelf
         var e = cat.Find(id);
         if (e == null) throw new Exception(id + " はランチャーにありません");
         cat.Apps.Remove(e);
-        if (cat.Auto == id) cat.Auto = "";
         c.DeleteFile(id + ".APP");
-        Write(cat);
-    }
-
-    // id = "" で自動起動しない
-    public void SetAuto(string id, int wait)
-    {
-        if (wait < 0 || wait > 30) throw new Exception("待ち時間は 0〜30 秒にしてください");
-        var cat = ReadInstalled();
-        if (id.Length > 0 && cat.Find(id) == null) throw new Exception(id + " はランチャーにありません");
-        cat.Auto = id;
-        cat.Wait = wait;
         Write(cat);
     }
 
@@ -804,6 +804,7 @@ public static class EseramContents
         { "AIRDESK.BIN", "ランチャー本体 (マシン語)" },
         { Catalog.FileName, "ランチャーのアプリ一覧" },
         { "AIRDESK.MEM", "ランチャーの設定" },
+        { "AIRDESK.SDC", "SD カードの空き (ランチャーに出す)" },
         { "AIRDESK.REQ", "PC とのやりとり" },
         { "AIRDESK.STS", "PC とのやりとり" },
     };
@@ -973,7 +974,7 @@ public class SdLink : IDisposable
             case "D3": return "SD カードのいちばん上のフォルダに、これ以上ファイルを置けません";
             case "CC": return "同じ名前のフォルダがもうあります";
             case "CB": return "同じ名前のファイルがもうあります";
-            case "B4": return "フォルダが空ではありません (先に中のファイルを消してください)";
+            case "D0": return "フォルダが空ではありません (先に中のファイルを消してください)";   // .DIRNE
             case "DA": case "D9": case "DB": return "MSX で使えない名前です (8 文字 + 拡張子 3 文字)";
             case "DRIVE": return "SD カードのドライブではありません";
             case "FRAG": return "何度コピーし直しても、断片化が直りませんでした (SD カードの空きが細切れです。いらないファイルを消してから、もう一度試してください)";
@@ -1043,6 +1044,34 @@ public class SdLink : IDisposable
         Ask("MKDIR " + Full(rel).ToUpperInvariant());
     }
     public void RemoveDir(string rel) { Ask("RMDIR " + Full(rel)); }
+    // フォルダの中のもの全部 (中のフォルダの中も)。消す順 (中のものが先) に並べる。Name は rel からのパス
+    public List<SdEntry> Tree(string rel)
+    {
+        var r = new List<SdEntry>();
+        foreach (var e in List(rel))
+        {
+            string p = rel.TrimEnd('\\') + "\\" + e.Name;
+            if (e.Dir) r.AddRange(Tree(p));
+            r.Add(new SdEntry { Name = p, Dir = e.Dir, Size = e.Size });
+        }
+        return r;
+    }
+
+    // フォルダを上から順に、なければ作る ("APPS\X" なら APPS と APPS\X)
+    public void EnsureDirs(string rel)
+    {
+        var parts = rel.Trim('\\').Split('\\');
+        for (int i = 1; i <= parts.Length; i++) EnsureDir(string.Join("\\", parts.Take(i)));
+    }
+    // フォルダがなければ作る
+    public void EnsureDir(string rel)
+    {
+        rel = rel.Trim('\\');
+        int k = rel.LastIndexOf('\\');
+        string parent = k < 0 ? "" : rel.Substring(0, k), name = rel.Substring(k + 1);
+        if (List(parent).Any(e => e.Dir && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))) return;
+        MakeDir(rel);
+    }
 
     // SD カードの中で、ファイルがいくつのかたまりに分かれているか (1 = ひと続き。DSK は 1 でないと CALL MAPDRV で重ねられない)
     public int Fragments(string rel)
@@ -1074,8 +1103,13 @@ public class SdLink : IDisposable
     {
         string p = drive + "\\" + rel.Trim('\\').ToUpperInvariant();
         string ext = Path.GetExtension(p);
-        if (ext == ".BAS") return "RUN\"" + p + "\"";
-        if (ext == ".BIN") return "CLEAR 200,&HBFFF:BLOAD\"" + p + "\",R";
+        // BAS / BIN は、今いる場所を SD カードのそのフォルダにしてから起動する (ゲームが同じフォルダのファイルを名前だけで読めるように)
+        int k = p.LastIndexOf('\\');
+        string dir = p.Substring(0, k), name = p.Substring(k + 1);
+        if (ext == ".BAS") return SdApps.Wrap(dir, "RUN\"" + name + "\"", false);
+        if (ext == ".BIN") return SdApps.Wrap(dir, "CLEAR 200,&HBFFF:BLOAD\"" + name + "\",R", false);
+        // COM (MSX-DOS のプログラム。SofaRun など) は、そのフォルダで MSX-DOS を起動して動かす (MSX-DOS の起動ファイルは SD カードにある)
+        if (ext == ".COM") return SdApps.Wrap(dir, "CALL SYSTEM(\"" + Path.GetFileNameWithoutExtension(name) + "\")", false);
         // DSK は Nextor の CALL MAPDRV で A: に重ねて (A: の ESERAMair は MSX をリセットするまで隠れる)、
         //  DSK の中の AUTOEXEC.BAS を動かす (2026-12-14 に実機で確認)。ブートセクタから起動する DSK は動かない
         if (ext == ".DSK") return "CALL MAPDRV(\"A:\",\"" + p + "\"):RUN\"A:AUTOEXEC.BAS\"";
@@ -1083,11 +1117,82 @@ public class SdLink : IDisposable
     }
 
     // SD カードのアプリをランチャーに登録する (ESERAMair には起動ファイル <ID>.APP だけを置く)
-    public static void Register(EseramClient c, string id, string title, string boot, Action<string> log)
+    //  loc = ShelfApp.Loc ("S<パス>" / "D<パス>")
+    public static void Register(EseramClient c, string id, string title, string boot, Action<string> log, string loc = "")
     {
-        var def = new AppDef { Id = id.ToUpperInvariant(), Title = MsxChars.Normalize(title), Boot = boot };
+        var def = new AppDef { Id = id.ToUpperInvariant(), Title = MsxChars.Normalize(title), Boot = boot, Loc = loc ?? "" };
         def.Validate("登録");
         MsxText.Basic("10 " + boot, "起動の行");
+        new Shelf(c).Add(new[] { def }, log);
+    }
+}
+
+// ---------------------------------------------------------------- SD カードに置くアプリ
+//  「SD カードへ移す」: アプリのファイルを SD カードの <ドライブ>\APPS\<ID> に置き、ESERAMair には起動ファイル (<ID>.APP) だけを残す
+//  「SD 作業フォルダ」: アプリは ESERAMair のまま、今いる場所を SD カードのフォルダにしてから起動する
+//     (アプリが名前だけで読み書きするファイル = 一時ファイルやテストデータが SD カードに入る。自分のファイルは "A:" を付けて読む)
+//  どちらも、フォルダに小さな AIRDESK.BAS を置く (アプリが RUN"AIRDESK.BAS" で戻ってきたとき、A: のランチャーに戻すため)
+public static class SdApps
+{
+    public const string Root = "APPS";
+    public const string StubName = "AIRDESK.BAS";
+    // parent = 移す先に選んだフォルダ ("APPS"、"GAMES\MSX2" など。"" = いちばん上)
+    public static string Rel(string id, string parent = Root) { parent = (parent ?? "").Trim('\\'); return (parent.Length > 0 ? parent + "\\" : "") + id.ToUpperInvariant(); }
+    // 場所 ("B:\APPS\X") -> SD カードの中のフォルダ ("APPS\X")
+    public static string RelOf(string where) { return where.Length > 2 && where[1] == ':' ? where.Substring(2).Trim('\\') : where.Trim('\\'); }
+
+    // 起動の行の前に、今いる場所を SD カードのフォルダ (dir = "B:\APPS\X" など) にする命令を付ける
+    //  bodyOnA = アプリ本体は ESERAMair のまま (作業フォルダ): 起動の行のファイル名 (RUN / LOAD / BLOAD) に A: を付ける
+    public static string Wrap(string dir, string boot, bool bodyOnA)
+    {
+        string drv = dir.Substring(0, 2), path = dir.Length > 2 ? dir.Substring(2) : "\\";
+        if (bodyOnA) boot = Regex.Replace(boot, "\\b(?:BLOAD|LOAD|RUN) *\"(?![A-Za-z]:)", m => m.Value + "A:", RegexOptions.IgnoreCase);
+        return "CALL CHDRV(\"" + drv + "\"):CALL CHDIR(\"" + path + "\"):" + boot;
+    }
+
+    // SD カードのフォルダに置く AIRDESK.BAS: A: (ESERAMair) に戻って、いつもの戻り方でランチャーを読む
+    public static byte[] ReturnStub() { return MsxText.Basic("10 CALL CHDRV(\"A:\")\n" + AppDef.ReturnLine, StubName); }
+
+    // 起動ファイルの中身から場所を見つける (場所の欄がない前の版で SD カードのものを登録していたとき)。見つからなければ null
+    public static string GuessLoc(string app)
+    {
+        var m = Regex.Match(app, "CALL MAPDRV\\(\"A:\",\"([^\"]+)\"\\)", RegexOptions.IgnoreCase);
+        if (m.Success) return "D" + m.Groups[1].Value;
+        m = Regex.Match(app, "^10 (?:CLEAR [^:\"]*:BLOAD|RUN) ?\"([B-Zb-z]:\\\\[^\"]+)\"", RegexOptions.Multiline);
+        if (m.Success) return "S" + m.Groups[1].Value;
+        return null;
+    }
+
+    // アプリを SD カードのフォルダ rel ("APPS\CYBERMEM" など) へ移す (もう移してあれば、SD カードのファイルを書き直す)
+    public static void Move(SdLink s, EseramClient c, AppDef app, string rel, Action<string> log, Action<long, long> progress)
+    {
+        long need = app.Files.Sum(f => (f.Length + 1023) / 1024) + 64;
+        if (need > s.FreeKb) throw new Exception(string.Format("SD カードの空きが足りません (必要 約 {0}KB / 空き {1}KB)", need, s.FreeKb));
+        s.EnsureDirs(rel);
+        foreach (var f in app.Files)
+        {
+            var data = f.Load();
+            s.Put(rel + "\\" + f.Name, data, progress);
+            if (log != null) log("  SD カードに書き込みました: " + s.Full(rel + "\\" + f.Name) + " (" + data.Length + " バイト)");
+        }
+        s.Put(rel + "\\" + StubName, ReturnStub(), null);
+        string dir = s.Full(rel);
+        var def = new AppDef { Id = app.Id, Title = app.Title, Boot = Wrap(dir, app.Boot, false), Loc = "S" + dir, Hidden = app.Hidden };
+        new Shelf(c).Add(new[] { def }, log);
+        // ESERAMair に残っているアプリのファイルを消す (SD カードに書けたあとで)
+        var have = new HashSet<string>(c.ListFiles().Select(x => x.Key.ToUpperInvariant()));
+        foreach (var f in app.Files)
+            if (have.Contains(f.Name)) { c.DeleteFile(f.Name); if (log != null) log("  ESERAMair から消しました: " + f.Name); }
+    }
+
+    // 作業フォルダを使うようにする (アプリのファイルは ESERAMair に書く)。withFiles = false なら起動ファイルと一覧だけ書き直す
+    public static void UseWork(SdLink s, EseramClient c, AppDef app, string rel, bool withFiles, Action<string> log)
+    {
+        s.EnsureDirs(rel);
+        s.Put(rel + "\\" + StubName, ReturnStub(), null);
+        string dir = s.Full(rel);
+        var def = new AppDef { Id = app.Id, Title = app.Title, Boot = Wrap(dir, app.Boot, true), Loc = "W" + dir, Hidden = app.Hidden };
+        if (withFiles) def.Files.AddRange(app.Files);
         new Shelf(c).Add(new[] { def }, log);
     }
 }

@@ -14,7 +14,7 @@ using System.Windows.Forms;
 public class MainForm : Form
 {
     public const string AppName = "ERA Launcher";
-    public const string AppVersion = "V1.1";
+    public const string AppVersion = "V1.2";
 
     readonly string dataDir;
     readonly Dictionary<string, string> settings = new Dictionary<string, string>();
@@ -25,7 +25,6 @@ public class MainForm : Form
     ToolStripStatusLabel status;
     TabControl tabs;
     ListView shelfList;
-    NumericUpDown waitBox;
     Label shelfNote;
     TextBox logBox;
     ProgressBar progress;
@@ -132,9 +131,9 @@ public class MainForm : Form
     {
         var page = new TabPage("ランチャー") { Padding = new Padding(8), UseVisualStyleBackColor = true };
         shelfList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, AllowDrop = true };
-        shelfList.Columns.Add("自動", 44, HorizontalAlignment.Center);
         shelfList.Columns.Add("ID", 90);
         shelfList.Columns.Add("タイトル (MSX のランチャーに出る名前)", 230);
+        shelfList.Columns.Add("場所", 170);
         shelfList.Columns.Add("アプリ定義", 260);
         shelfList.DragEnter += (s, e) => { if (DroppedFiles(e.Data, ".ini").Length > 0) e.Effect = DragDropEffects.Copy; };
         shelfList.DragDrop += (s, e) => AddApps(DroppedFiles(e.Data, ".ini"));
@@ -153,16 +152,10 @@ public class MainForm : Form
         side.Controls.Add(MakeButton("選んだアプリを更新", (s, e) => PushSelected()));
         side.Controls.Add(MakeButton("タイトルを変える…", (s, e) => RenameSelected()));
         side.Controls.Add(MakeButton("ランチャーから外す", (s, e) => RemoveSelected()));
-        side.Controls.Add(MakeHeading("電源 ON での自動起動"));
-        side.Controls.Add(MakeButton("選んだアプリを自動起動", (s, e) => SetAuto(true)));
-        side.Controls.Add(MakeButton("自動起動しない", (s, e) => SetAuto(false)));
-        var waitRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
-        waitRow.Controls.Add(new Label { Text = "待ち時間", AutoSize = true, Margin = new Padding(0, 6, 6, 0) });
-        waitBox = new NumericUpDown { Minimum = 0, Maximum = 30, Value = 3, Width = 52 };
-        waitRow.Controls.Add(waitBox);
-        waitRow.Controls.Add(new Label { Text = "秒", AutoSize = true, Margin = new Padding(4, 6, 0, 0) });
-        side.Controls.Add(waitRow);
-        actionControls.Add(waitBox);
+        side.Controls.Add(MakeHeading("SD カード (SD Mapper)"));
+        side.Controls.Add(MakeButton("SD カードへ移す…", (s, e) => SdMoveSelected()));
+        side.Controls.Add(MakeButton("ESERAMair へ戻す…", (s, e) => SdBackSelected()));
+        side.Controls.Add(MakeButton("SD 作業フォルダ…", (s, e) => SdWorkSelected()));
         side.Controls.Add(MakeHeading("MSX 側の準備"));
         side.Controls.Add(MakeButton("MSX をセットアップ…", (s, e) => Install()));
         side.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(190, 0), ForeColor = Color.DimGray, Margin = new Padding(2, 0, 0, 6),
@@ -372,12 +365,13 @@ public class MainForm : Form
         shelfList.Items.Clear();
         if (cat != null)
         {
-            waitBox.Value = Math.Max(0, Math.Min(30, cat.Wait));
             foreach (var a in cat.Apps)
             {
                 string ini = IniFor(a.Id) ?? "";
                 if (missing != null && missing.Contains(a.Id)) ini = "起動ファイルがありません (「選んだアプリを更新」で書き込んでください)";
-                var it = new ListViewItem(new[] { a.Id == cat.Auto ? "★" : "", a.Id, a.Title, ini }) { Tag = a.Id };
+                var it = new ListViewItem(new[] { a.Id, a.Title, LocText(a), ini }) { Tag = a.Id };
+                if (a.Kind == 'S') it.ForeColor = Color.SeaGreen;
+                else if (a.Kind == 'D') it.ForeColor = Color.DarkGoldenrod;
                 if (missing != null && missing.Contains(a.Id)) it.ForeColor = Color.Firebrick;
                 shelfList.Items.Add(it);
             }
@@ -532,7 +526,10 @@ public class MainForm : Form
     }
 
     // .ini のアプリをランチャーに登録して書き込む
-    async void AddApps(string[] inis)
+    async void AddApps(string[] inis) { await AddAppsTask(inis, true); }
+
+    // keepLoc = SD カードに移したアプリは SD カードに書き直し、作業フォルダを使うアプリはそのまま使う (false = ESERAMair に戻す)
+    async Task<bool> AddAppsTask(string[] inis, bool keepLoc)
     {
         var apps = new List<AppDef>();
         try
@@ -541,14 +538,274 @@ public class MainForm : Form
             string t;
             foreach (var a in apps) if (settings.TryGetValue("title." + a.Id, out t)) a.Title = t;   // PC で付けたタイトルを残す
         }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
-        if (apps.Count == 0) return;
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return false; }
+        if (keepLoc && shelf != null)
+        {
+            foreach (var a in apps.ToList())
+            {
+                var e = shelf.Find(a.Id);
+                if (e == null) continue;
+                if (e.Kind == 'W') { a.Loc = e.Loc; a.Boot = SdApps.Wrap(e.Where, a.Boot, true); }
+                else if (e.Kind == 'S')
+                {
+                    apps.Remove(a);
+                    Log(a.Id + " は SD カードに移してあるので、SD カードのファイルを書き直します");
+                    if (!await SdMoveRun(a, e.Title, SdApps.RelOf(e.Where), sd == null || !sd.Connected)) return false;
+                }
+            }
+        }
+        if (apps.Count == 0) return true;
         Log("ランチャーに登録: " + string.Join(", ", apps.Select(a => a.Id)));
         if (await RunOp("書き込み", c => new Shelf(c).Add(apps, Log)))
         {
             foreach (var a in apps) if (a.Ini != null && File.Exists(a.Ini)) settings["ini." + a.Id] = a.Ini;
             Log("登録しました。MSX のランチャーを開き直すと一覧に出ます。");
             RefreshShelf();
+            return true;
+        }
+        return false;
+    }
+
+    // ---- SD カードに置くアプリ (SdApps)
+    char KindOf(string id) { var e = shelf == null ? null : shelf.Find(id); return e == null ? ' ' : e.Kind; }
+
+    static string LocText(ShelfApp a)
+    {
+        switch (a.Kind)
+        {
+            case 'S': return "SD カード " + a.Where;
+            case 'D': return "SD カードの DSK " + a.Where;
+            case 'W': return "ESERAMair (作業 " + a.Where + ")";
+            default: return "ESERAMair";
+        }
+    }
+
+    // 一覧で選んだ 1 つのアプリの定義 (.ini) を読む (なければ選んでもらう)。タイトルは今のランチャーのもの
+    AppDef SelectedDef(string what, out ShelfApp entry)
+    {
+        entry = null;
+        var ids = SelectedIds();
+        if (ids.Count != 1 || shelf == null) { SetStatus(what + "アプリを一覧で 1 つ選んでください"); return null; }
+        entry = shelf.Find(ids[0]);
+        if (entry == null) return null;
+        string ini = IniFor(entry.Id);
+        if (ini == null)
+        {
+            if (entry.Kind == 'S' || entry.Kind == 'D')
+            {
+                MessageBox.Show(this, entry.Id + " は SD カードのファイルをそのまま登録したものです (アプリ定義 .ini がありません)。\nSD カードのタブで扱ってください。", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return null;
+            }
+            using (var d = new OpenFileDialog { Title = entry.Id + " のアプリ定義 (.ini) を選ぶ", Filter = "アプリ定義 (*.ini)|*.ini" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return null;
+                ini = d.FileName;
+            }
+        }
+        try
+        {
+            var a = AppDef.FromIni(ini);
+            if (a.Id != entry.Id) throw new Exception(ini + " は " + a.Id + " のアプリ定義です (" + entry.Id + " ではありません)");
+            a.Title = entry.Title;
+            settings["ini." + a.Id] = ini;
+            return a;
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error); return null; }
+    }
+
+    // SD リンクを使って ESERAMair も書く仕事。quit = 終わったら SD リンクを終わらせて MSX をランチャーに戻す
+    async Task<bool> SdAppTask(string what, Action<SdLink, EseramClient> work, bool quit)
+    {
+        string host = hostBox.Text;
+        bool ok = await SdRunTask(what, s => work(s, new EseramClient(host)));
+        if (quit) await SdQuitQuiet();
+        RefreshShelf(true);
+        return ok;
+    }
+
+    async Task SdQuitQuiet()
+    {
+        if (sd == null) return;
+        var s = sd;
+        sd = null;
+        await Task.Run(() => s.Quit());
+        SdShow(null);
+        Log("SD リンクを終わりました (MSX はランチャーに戻ります)");
+    }
+
+    // SD リンクにつないで (動いていなければ MSX で起動して)、SD カードのいちばん上のフォルダを読む。できなければ null
+    async Task<List<string>> SdTopDirs()
+    {
+        List<string> dirs = null;
+        if (!await SdRunTask("SD カードのフォルダを読む", s => dirs = s.List("").Where(x => x.Dir).Select(x => x.Name).ToList())) return null;
+        return dirs;
+    }
+
+    // 移す先のフォルダを選ぶ画面。選んだフォルダの中に <ID> のフォルダを作る。戻り値 = 選んだフォルダ ("APPS"、"" = いちばん上)。やめたら null
+    string PickSdFolder(string title, string note, string id, List<string> dirs)
+    {
+        string last;
+        if (!settings.TryGetValue("sdAppDir", out last)) last = SdApps.Root;
+        using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                                  StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Font = Font, Padding = new Padding(12), ShowInTaskbar = false })
+        {
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
+            flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(500, 0), Margin = new Padding(0, 0, 0, 10), Text = note });
+            flow.Controls.Add(new Label { AutoSize = true, Text = "移す先のフォルダ (この中に " + id + " のフォルダを作ります)", Margin = new Padding(0, 0, 0, 2) });
+            var list = new ListBox { Width = 500, Height = 150, Margin = new Padding(0, 0, 0, 6) };
+            const string top = "(いちばん上)";
+            list.Items.Add(top);
+            foreach (var d in dirs.OrderBy(x => x)) list.Items.Add(d);
+            if (!dirs.Any(d => string.Equals(d, SdApps.Root, StringComparison.OrdinalIgnoreCase))) list.Items.Add(SdApps.Root + "  (新しく作る)");
+            var box = new TextBox { Width = 500, Text = last, Margin = new Padding(0, 0, 0, 4) };
+            var path = new Label { AutoSize = true, ForeColor = Accent, Margin = new Padding(0, 0, 0, 8) };
+            Action show = () =>
+            {
+                string p = box.Text.Trim().Trim('\\').ToUpperInvariant();
+                path.Text = "移す先: " + (sd != null ? sd.Drive : "B:") + "\\" + SdApps.Rel(id, p);
+            };
+            list.SelectedIndexChanged += (s, e) =>
+            {
+                if (list.SelectedItem == null) return;
+                string v = (string)list.SelectedItem;
+                box.Text = v == top ? "" : v.Split(' ')[0];
+            };
+            box.TextChanged += (s, e) => show();
+            show();
+            flow.Controls.Add(list);
+            flow.Controls.Add(new Label { AutoSize = true, ForeColor = Color.DimGray, Text = "一覧にない深いフォルダは \"GAMES\\MSX2\" のように入れてください (なければ作ります)", Margin = new Padding(0, 0, 0, 2) });
+            flow.Controls.Add(box);
+            flow.Controls.Add(path);
+            var row = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+            var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Width = 90, FlatStyle = FlatStyle.System };
+            var cancel = new Button { Text = "やめる", DialogResult = DialogResult.Cancel, Width = 90, FlatStyle = FlatStyle.System };
+            row.Controls.Add(ok);
+            row.Controls.Add(cancel);
+            flow.Controls.Add(row);
+            f.Controls.Add(flow);
+            f.AcceptButton = ok;
+            f.CancelButton = cancel;
+            while (f.ShowDialog(this) == DialogResult.OK)
+            {
+                string p = box.Text.Trim().Trim('\\').ToUpperInvariant();
+                var bad = p.Length == 0 ? null : p.Split('\\').FirstOrDefault(x => !SdLink.ValidName(x));
+                if (bad != null) { MessageBox.Show(this, "フォルダの名前は半角英数字 8 文字 (+ 拡張子 3 文字) にしてください: " + bad, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
+                if (SdApps.Rel(id, p).Length > 60) { MessageBox.Show(this, "フォルダが深すぎます (60 文字まで)", AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning); continue; }
+                settings["sdAppDir"] = p;
+                return p;
+            }
+            return null;
+        }
+    }
+
+    async Task<bool> SdMoveRun(AppDef a, string title, string rel, bool quit)
+    {
+        a.Title = title;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool ok = await SdAppTask("SD カードへ移す", (s, c) => SdApps.Move(s, c, a, rel, Log, (done, all) => SetProgress((int)(done / 1024), (int)(all / 1024) + 1)), quit);
+        if (ok) Log(string.Format("{0} を SD カードの {1} に置きました ({2:N0} 秒)。MSX のランチャーから起動すると SD カードから読みます", a.Id, rel, sw.Elapsed.TotalSeconds));
+        return ok;
+    }
+
+    async void SdMoveSelected()
+    {
+        ShelfApp e;
+        var a = SelectedDef("SD カードへ移す", out e);
+        if (a == null) return;
+        if (e.Kind == 'S') { SetStatus(a.Id + " はもう SD カードにあります (「選んだアプリを更新」で SD カードのファイルを書き直せます)"); return; }
+        if (e.Kind == 'D') { SetStatus(a.Id + " は SD カードの DSK です"); return; }
+        bool launched = sd == null || !sd.Connected;
+        var dirs = await SdTopDirs();
+        if (dirs == null) return;
+        long bytes = a.Files.Sum(f => f.Length);
+        var msg = new StringBuilder();
+        msg.AppendLine(a.Id + " のファイルを SD カードに移して、これからは SD カードから起動します。");
+        msg.AppendLine("ESERAMair からはアプリのファイル (" + string.Join(", ", a.Files.Take(6).Select(x => x.Name)) + (a.Files.Count > 6 ? " ほか" : "") + ") を消して、起動ファイル " + a.Id + ".APP だけを残します (空きが約 " + Kb(bytes) + " 増えます)。");
+        msg.AppendLine("アプリが自分で ESERAMair に作ったファイル (セーブなど) は移しません。開発を続けるときは「ESERAMair へ戻す…」で戻せます。");
+        string parent = PickSdFolder(a.Id + " を SD カードへ移す", msg.ToString(), a.Id, dirs);
+        if (parent == null) { if (launched) await SdQuitQuiet(); return; }
+        await SdMoveRun(a, e.Title, SdApps.Rel(a.Id, parent), launched);
+    }
+
+    async void SdBackSelected()
+    {
+        ShelfApp e;
+        var ids = SelectedIds();
+        if (ids.Count == 1 && KindOf(ids[0]) == ' ') { SetStatus(ids[0] + " はもう ESERAMair にあります"); return; }
+        if (ids.Count == 1 && KindOf(ids[0]) == 'D') { SetStatus(ids[0] + " は SD カードの DSK です (ESERAMair には戻せません)"); return; }
+        var a = SelectedDef("ESERAMair へ戻す", out e);
+        if (a == null) return;
+        string note = e.Kind == 'W'
+            ? a.Id + " の作業フォルダをやめて、ESERAMair だけで動かします。\n今の作業フォルダ (" + e.Where + ") の中身は SD カードに残します。"
+            : a.Id + " のファイルを PC から ESERAMair に書き込んで、ESERAMair から起動するようにします (約 " + Kb(a.Files.Sum(f => f.Length)) + ")。\nSD カードのフォルダ (" + e.Where + ") はそのまま残します (要らなければ SD カードのタブで消してください)。";
+        if (MessageBox.Show(this, note + "\n\nよろしいですか？", AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+        string ini = IniFor(a.Id);
+        if (await AddAppsTask(new[] { ini }, false)) Log(a.Id + " を ESERAMair から起動するようにしました");
+    }
+
+    async void SdWorkSelected()
+    {
+        ShelfApp e;
+        var ids = SelectedIds();
+        if (ids.Count == 1 && (KindOf(ids[0]) == 'S' || KindOf(ids[0]) == 'D'))
+        {
+            SetStatus(ids[0] + " は SD カードから起動するので、今いる場所はもう SD カードのフォルダです (作業フォルダは要りません)");
+            return;
+        }
+        if (ids.Count == 1 && KindOf(ids[0]) == 'W')
+        {
+            var cur = shelf.Find(ids[0]);
+            int k = AskChoice(cur.Id + " の SD 作業フォルダ",
+                cur.Id + " は SD カードの " + cur.Where + " を作業フォルダにしています。\n" +
+                "テストデータは、SD カードのタブでこのフォルダを開いて「追加…」「消す…」で入れ替えられます。",
+                "SD カードのタブで開く", "作業フォルダをやめる", "閉じる");
+            if (k == 0)
+            {
+                tabs.SelectedTab = sdPage;
+                sdDir = SdApps.RelOf(cur.Where);
+                SdRun("作業フォルダを開く", null);
+            }
+            else if (k == 1) SdBackSelected();
+            return;
+        }
+        var a = SelectedDef("SD 作業フォルダを使う", out e);
+        if (a == null) return;
+        bool launched = sd == null || !sd.Connected;
+        var dirs = await SdTopDirs();
+        if (dirs == null) return;
+        string parent = PickSdFolder(a.Id + " の SD 作業フォルダ",
+            a.Id + " は ESERAMair のまま、SD カードのフォルダを作業フォルダにします。\n\n" +
+            "・起動するときに、今いる場所をそのフォルダにします。アプリが名前だけで読み書きするファイル (一時ファイル・テストデータ・セーブ) は SD カードに入ります\n" +
+            "・アプリ自身のファイルは \"A:" + (a.Files.Count > 0 ? a.Files[0].Name : "XXX.BIN") + "\" のように A: を付けて読んでください (起動の行には自動で付けます)\n" +
+            "・アプリのファイルはこれまでどおり ESERAMair に書き込みます (「選んだアプリを更新」もそのまま使えます)\n\n" +
+            "OK を押すと、SD カードにフォルダを作ります (終わると MSX はランチャーに戻ります)。", a.Id, dirs);
+        if (parent == null) { if (launched) await SdQuitQuiet(); return; }
+        string rel = SdApps.Rel(a.Id, parent);
+        if (await SdAppTask("SD 作業フォルダを作る", (s, c) => SdApps.UseWork(s, c, a, rel, false, Log), launched))
+            Log(a.Id + " の作業フォルダを SD カードに作りました: " + rel);
+    }
+
+    // ボタンを並べた小さな画面 -> 押したボタンの番号 (閉じたら -1)
+    int AskChoice(string title, string text, params string[] buttons)
+    {
+        using (var f = new Form { Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                                  StartPosition = FormStartPosition.CenterParent, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Font = Font, Padding = new Padding(12), ShowInTaskbar = false })
+        {
+            int pick = -1;
+            var flow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill };
+            flow.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(460, 0), Margin = new Padding(0, 0, 0, 12), Text = text });
+            var row = new FlowLayoutPanel { AutoSize = true };
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                int n = i;
+                var b = new Button { Text = buttons[i], AutoSize = true, MinimumSize = new Size(90, 28), FlatStyle = FlatStyle.System };
+                b.Click += (s, e) => { pick = n; f.Close(); };
+                row.Controls.Add(b);
+            }
+            flow.Controls.Add(row);
+            f.Controls.Add(flow);
+            f.ShowDialog(this);
+            return pick == buttons.Length - 1 ? -1 : pick;
         }
     }
 
@@ -556,6 +813,8 @@ public class MainForm : Form
     {
         var ids = SelectedIds();
         if (ids.Count == 0) { SetStatus("書き込むアプリを一覧で選んでください"); return; }
+        var direct = ids.Where(id => KindOf(id) == 'D' || (KindOf(id) == 'S' && IniFor(id) == null)).ToList();
+        if (direct.Count > 0) { SetStatus(string.Join(", ", direct) + " は SD カードのファイルをそのまま起動しています (更新するものはありません)"); return; }
         var inis = new List<string>();
         foreach (var id in ids)
         {
@@ -608,28 +867,11 @@ public class MainForm : Form
         }
     }
 
-    async void SetAuto(bool on)
-    {
-        string id = "";
-        if (on)
-        {
-            var ids = SelectedIds();
-            if (ids.Count != 1) { SetStatus("自動起動するアプリを一覧で 1 つ選んでください"); return; }
-            id = ids[0];
-        }
-        int wait = (int)waitBox.Value;
-        if (await RunOp("自動起動の設定", c => new Shelf(c).SetAuto(id, wait)))
-        {
-            Log(id.Length > 0 ? string.Format("電源 ON の {0} 秒後に {1} を自動起動します (その間に何かキーを押すとランチャー)。", wait, id) : "自動起動しません (電源 ON でランチャーが開きます)。");
-            RefreshShelf();
-        }
-    }
-
     async void Install()
     {
         if (MessageBox.Show(this,
             "MSX (ESERAMair) にランチャーを入れます。もう入っていれば、この ERA Launcher の版に新しくします。\n\n" +
-            "  AUTOEXEC.BAS … 電源 ON でランチャーを開く (自動起動するアプリがあればそれを開く)\n" +
+            "  AUTOEXEC.BAS … 電源 ON でランチャーを開く\n" +
             "  AIRDESK.BAS / AIRDESK.BIN … ランチャー\n" +
             "  AIRDESK.CAT … ランチャーに登録したアプリ (もうあればそのまま)\n\n" +
             "登録したアプリのファイルはそのままです。\n" +
@@ -664,7 +906,7 @@ public class MainForm : Form
             "【ランチャー】\n" +
             "1. 「MSX をセットアップ…」で ESERAMair にランチャーを入れます (はじめてのときと、ERA Launcher を新しくしたとき)\n" +
             "2. アプリ定義 (.ini) をドラッグ＆ドロップしてランチャーに登録します。ビルドし直したら、ダブルクリックか「選んだアプリを更新」で MSX に書き直します。「タイトルを変える…」(F2) で MSX に出る名前を変えられます\n" +
-            "3. MSX の電源を入れるとランチャーが開きます。自動起動するアプリと待ち時間も選べます\n" +
+            "3. MSX の電源を入れるとランチャーが開きます\n" +
             "4. MSX がランチャーのメニュー画面にいれば、「▶ MSX で起動」で PC からアプリを起動できます\n\n" +
             "【ESERAMair】\n" +
             "ESERAMair の使用量と、ランチャー・アプリのファイルを用途ごとに見られます。アプリのファイルを消せます。\n\n" +
@@ -782,7 +1024,7 @@ public class MainForm : Form
         bottom.Controls.Add(row3);
         bottom.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(820, 0), ForeColor = Color.DimGray,
             Text = "ファイルはここにドラッグ＆ドロップしても SD カードに書き込めます (名前は 8 文字 + 拡張子 3 文字)。ESERAMair のディスクは通りません。\n" +
-                   "「ランチャーに登録…」は SD カードの BAS / BIN / DSK を MSX のランチャーから起動できるようにします (ESERAMair には小さな起動ファイルだけを置きます)。\n" +
+                   "「ランチャーに登録…」は SD カードの BAS / BIN / COM / DSK を MSX のランチャーから起動できるようにします (ESERAMair には小さな起動ファイルだけを置きます)。\n" +
                    "DSK は SD カードの中で断片化している (とびとびに置かれている) と起動できません。「デフラグ…」で MSX の中で並べ直せます。\n" +
                    "使うもの: SD Mapper (SD カードが B: などに見える)、ESERAMair の FW v1.4 以上 (TCP/IP)。" });
         sdPage.Controls.Add(sdList);
@@ -958,16 +1200,32 @@ public class MainForm : Form
         if (sd == null) return;
         var sel = sdList.SelectedItems.Cast<ListViewItem>().Select(i => (SdEntry)i.Tag).ToList();
         if (sel.Count == 0) { SetStatus("消すものを一覧で選んでください"); return; }
+        // フォルダは中身ごと消す (先に中を調べて、何が消えるかを見せる)
+        var trees = new Dictionary<string, List<SdEntry>>();
+        if (sel.Any(e => e.Dir) && !await SdRunTask("フォルダの中を調べる", s => { foreach (var e in sel.Where(x => x.Dir)) trees[e.Name] = s.Tree(SdRel(e.Name)); })) return;
         var msg = new StringBuilder("SD カードから次のものを消します。元には戻せません。\n\n");
-        foreach (var e in sel.Take(15)) msg.AppendLine("  " + (e.Dir ? "[" + e.Name + "] (フォルダ。空のときだけ消せます)" : e.Name + "  (" + Kb(e.Size) + ")"));
+        foreach (var e in sel.Take(15))
+        {
+            if (!e.Dir) { msg.AppendLine("  " + e.Name + "  (" + Kb(e.Size) + ")"); continue; }
+            var t = trees[e.Name];
+            int nf = t.Count(x => !x.Dir), nd = t.Count(x => x.Dir);
+            msg.AppendLine("  [" + e.Name + "] (フォルダ。" + (t.Count == 0 ? "空" : "中の" + (nf > 0 ? "ファイル " + nf + " 個 (" + Kb(t.Where(x => !x.Dir).Sum(x => x.Size)) + ")" : "") + (nf > 0 && nd > 0 ? "、" : "") + (nd > 0 ? "フォルダ " + nd + " 個" : "") + " も消します") + ")");
+            foreach (var x in t.Where(x => !x.Dir).Take(5)) msg.AppendLine("      " + x.Name.Substring(SdRel(e.Name).Length + 1));
+            if (nf > 5) msg.AppendLine("      ほか " + (nf - 5) + " 個");
+        }
         if (sel.Count > 15) msg.AppendLine("  ほか " + (sel.Count - 15) + " 個");
         if (MessageBox.Show(this, msg.ToString(), AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
         await SdRunTask("SD カードから消す", s =>
         {
             foreach (var e in sel)
             {
-                if (e.Dir) s.RemoveDir(SdRel(e.Name)); else s.Delete(SdRel(e.Name));
-                Log("SD カードから消しました: " + s.Full(SdRel(e.Name)));
+                if (e.Dir)
+                {
+                    foreach (var x in trees[e.Name]) { if (x.Dir) s.RemoveDir(x.Name); else s.Delete(x.Name); }
+                    s.RemoveDir(SdRel(e.Name));
+                }
+                else s.Delete(SdRel(e.Name));
+                Log("SD カードから消しました: " + s.Full(SdRel(e.Name)) + (e.Dir && trees[e.Name].Count > 0 ? " (中の " + trees[e.Name].Count + " 個も)" : ""));
             }
         });
     }
@@ -1005,12 +1263,12 @@ public class MainForm : Form
         if (boot == null)
         {
             if (sel.Count == 1 && !sel[0].Dir)
-                MessageBox.Show(this, sel[0].Name + " はランチャーに登録できません。\n登録できるのは BAS、BIN、DSK のファイルです。",
+                MessageBox.Show(this, sel[0].Name + " はランチャーに登録できません。\n登録できるのは BAS、BIN、COM、DSK のファイルです。",
                     AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            else SetStatus("ランチャーに登録する BAS、BIN、DSK のファイルを一覧で 1 つ選んでください");
+            else SetStatus("ランチャーに登録する BAS、BIN、COM、DSK のファイルを一覧で 1 つ選んでください");
             return;
         }
-        bool dsk = boot.StartsWith("CALL MAPDRV");
+        bool dsk = SdLink.IsDisk(sel[0].Name);
         if (dsk)
         {
             string rel = SdRel(sel[0].Name);
@@ -1032,13 +1290,16 @@ public class MainForm : Form
             "ESERAMair には起動ファイル (ID.APP) だけを置きます。ファイルを動かしたり消したりしたら、登録し直してください。\n" +
             (dsk ? "DSK は A: ドライブに重ねて、中の AUTOEXEC.BAS を動かします (ESERAMair は MSX をリセットすると戻ります)。\n" +
                    "AUTOEXEC.BAS のない DSK (ブートセクタから起動するゲームや MSX-DOS のディスク) は動きません。"
-                 : "BIN は BLOAD の前に CLEAR でメモリの上限を決めています。ゲームに合わせて直してください。"),
+                 : sel[0].Name.EndsWith(".COM", StringComparison.OrdinalIgnoreCase)
+                   ? "COM は、そのフォルダで MSX-DOS を起動して動かします (MSX-DOS から BASIC に戻らないプログラムは、終わったら MSX をリセットしてください)。"
+                   : "BIN は BLOAD の前に CLEAR でメモリの上限を決めています。ゲームに合わせて直してください。"),
             new[] { "ID (半角英数字 8 文字まで)", id }, new[] { "タイトル", baseName }, new[] { "起動の行", boot });
         if (v == null) return;
         string newId = v[0].Trim().ToUpperInvariant(), title = v[1].Trim(), line = v[2].Trim();
+        string loc = (dsk ? "D" : "S") + sd.Full(SdRel(sel[0].Name)).ToUpperInvariant();
         if (shelf != null && shelf.Find(newId) != null &&
             MessageBox.Show(this, newId + " はもうランチャーにあります。起動ファイルを置き換えますか？", AppName, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-        if (await RunOp("ランチャーに登録", c => { SdLink.Register(c, newId, title, line, Log); try { new LauncherLink(c).Reload(); } catch { } }))
+        if (await RunOp("ランチャーに登録", c => { SdLink.Register(c, newId, title, line, Log, loc); try { new LauncherLink(c).Reload(); } catch { } }))
         {
             Log(newId + " をランチャーに登録しました: " + line);
             RefreshShelf(true);

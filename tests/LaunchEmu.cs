@@ -98,8 +98,12 @@ public static class LaunchEmu
         Check(Row(25).TrimEnd().EndsWith("IP 192.168.1.9") && Row(25).Length - Row(25).TrimEnd().Length == 1 && (gat[25, 73] >> 4) == 15, "右下に ESERAMair の IP アドレス (TCP/IP UNAPI): " + Row(25).Trim());
         Boot(Cat("", 0, Apps));
         Run(60);
-        Check(Row(0).IndexOf("<< ERA Launcher V1.1 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.1 >>"));
-        Check(Row(6).Contains("ﾅｼ") && Row(6).Contains(" 0 ﾋﾞｮｳ") && Row(6).Contains("  4 ｺ"), "自動起動など: " + Row(6).Trim());
+        Check(Row(0).IndexOf("<< ERA Launcher V1.2 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.2 >>"));
+        Check(Row(6).Substring(2, 15) == "ESERAMair:  4 ｺ" && Row(6).Substring(19, 8) == "SD:  0 ｺ" && Row(6).Substring(66, 11) == "ｱﾌﾟﾘ:   4 ｺ",
+              "6 行目: アプリの数 (ESERAMair / SD カード / 全部): " + Row(6).Trim());
+        Check(Row(6).Substring(29).StartsWith("SDｶｰﾄﾞ (SD ﾘﾝｸ ﾉ ｱﾄﾃﾞ ﾃﾞﾏｽ) ") && !Row(6).Contains("ｼﾞﾄﾞｳ") && !Row(6).Contains("ﾏﾁｼﾞｶﾝ"),
+              "AIRDESK.SDC がなければ SD カードの空きは出さない (自動起動の表示はない): " + Row(6).Trim());
+        Check(!Row(25).Contains("ｼﾞﾄﾞｳ") && !Row(25).Contains("ﾏﾁｼﾞｶﾝ"), "キーの説明に自動起動はない: " + Row(25).Trim());
         Check(Row(8).Contains("ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ") && Row(9).Contains("AirDeck") && Row(9).Contains("SCC ﾌﾟﾚｲﾔｰ") && Row(9).Contains("AIRDECK"), "一覧: " + Row(9).Trim());
         Check((gat[8, 6] & 15) == 13 && (gat[9, 6] & 15) == 4, "カーソルの行は桃色");
         Check(Row(25).Contains("RET") && Row(25).Contains("ESC") && Row(25).Contains("BASIC"), "キーの説明: " + Row(25).Trim());
@@ -109,18 +113,16 @@ public static class LaunchEmu
         Check(page1 == 0 && page2 == 3, "スロットを元に戻す");
         Png("launcher.png");
 
-        // ---- カーソル移動・自動起動・待ち時間
+        // ---- カーソル移動 (自動起動は 2026-12-14 にやめた: A と ←→ は何もしない、AIRDESK.CAT は書かない)
         Stick(5);
         Check((gat[9, 6] & 15) == 13 && (gat[8, 6] & 15) == 4, "下でカーソルが動く");
+        string cat = Text(files["AIRDESK.CAT"]);
+        string row6 = Row(6);
         Key((byte)'a');
         Run(3);
-        string cat = Text(files["AIRDESK.CAT"]);
-        Check(cat.StartsWith("AIRDESK1\r\nAIRDECK\r\n0\r\nDRIVES,ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ\r\n"), "A で自動起動を AirDeck にして保存");
-        Check(Row(6).Contains("AirDeck") && gch[9, 2] == 0x0D, "自動起動の表示と★");
         Stick(3);
-        Check(Row(6).Contains(" 1 ﾋﾞｮｳ"), "右で待ち時間 1 秒");
-        Check(Text(files["AIRDESK.CAT"]).Contains("\r\nAIRDECK\r\n1\r\n"), "キーを離したら待ち時間を保存");
-        Check(Text(files["AIRDESK.CAT"]).Contains("AIRDECK,AirDeck  SCC ﾌﾟﾚｲﾔｰ\r\n"), "タイトルはそのまま保存");
+        Stick(7);
+        Check(Text(files["AIRDESK.CAT"]) == cat && Row(6) == row6 && gch[9, 2] != 0x0D && !exited, "A・←→ では何も変わらず、AIRDESK.CAT も書かない");
 
         // ---- PC からの依頼
         Req(5, "TIME 22:58:30 26/12/05");
@@ -166,11 +168,12 @@ public static class LaunchEmu
         Check(Sts() == "AIRDESK 13 NOAPP" && !exited, "RUNX に ID がなければ NOAPP");
 
         // ---- 起動したときに残っていた依頼は実行しない、ESC で BASIC
-        Boot(Cat("AIRFRAME", 3, Apps));
+        Boot(Cat("AIRFRAME", 3, Apps));     // 前の版が書いた自動起動の ID と待ち秒数は読み飛ばす
         PutReq(3, "RUN DRIVES");
         Run(200);
         Check(!exited && !files.ContainsKey("AIRDESK.STS"), "残っていた依頼は実行しない");
-        Check((gat[10, 6] & 15) == 13, "最初は自動起動のアプリにカーソル");
+        Check((gat[8, 6] & 15) == 13 && Row(8).Contains("ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ"), "最初は先頭にカーソル (前の版の自動起動の ID があっても)");
+        Stick(5); Stick(5);
         Key(13);
         Run(3);
         Check(exited && Mem(0x9002) == 1 && Str(0x9003) == "AIRFRAME", "RET で起動");
@@ -179,6 +182,12 @@ public static class LaunchEmu
         Key(27);
         Run(3);
         Check(exited && Mem(0x9002) == 0, "ESC で BASIC に戻る");
+        Boot(Cat("", 0));
+        Run(30);
+        Check(Row(25).Contains("D DOS") && Row(25).IndexOf("D DOS") > Row(25).IndexOf("ESC BASIC"), "キーの説明の BASIC の隣に D DOS: " + Row(25).Trim());
+        Key((byte)'d');
+        Run(3);
+        Check(exited && Mem(0x9002) == 3, "D で MSX-DOS を起動する (アプリがなくても): " + Mem(0x9002));
 
         // ---- 一覧がスクロールする
         var many = Enumerable.Range(1, 20).Select(i => "APP" + i + ",ｱﾌﾟﾘ " + i).ToArray();
@@ -188,6 +197,42 @@ public static class LaunchEmu
         for (int i = 0; i < 17; i++) Stick(5);
         Check(Row(23).Contains("ｱﾌﾟﾘ 18") && Row(8).Contains("ｱﾌﾟﾘ 3") && gch[8, 83] == 0x0B, "スクロール: " + Row(23).Trim());
         Png("launcher-scroll.png");
+
+        // ---- SD カードのアプリ (AIRDESK.CAT の 3 つ目の欄 = 場所)
+        Boot(Cat("", 0, "DRIVES,ﾄﾞﾗｲﾌﾞ ﾁｪｯｸ", "GARDEN,GARDEN  ﾃｽﾄ ﾃﾞｰﾀ,SB:\\APPS\\GARDEN", "AURYN,AURYN,DB:\\GAMES\\AURYN.DSK",
+                     "AF,AirFrame,WB:\\APPS\\AF", "LONG,Long,SB:\\APPS\\VERYLONG\\SUBFOLDR\\DEEPER\\X.BAS"));
+        files["AIRDESK.SDC"] = Encoding.ASCII.GetBytes("B: 3123 3776\r\n\x1A");
+        Run(30);
+        Check(Row(6).Substring(2, 15) == "ESERAMair:  2 ｺ" && Row(6).Substring(19, 8) == "SD:  3 ｺ" && Row(6).Substring(66, 11) == "ｱﾌﾟﾘ:   5 ｺ",
+              "6 行目: SD カードのアプリ (S・D) と ESERAMair のアプリ (作業フォルダの W も): " + Row(6).Trim());
+        Check(Row(6).Substring(29, 34) == "SDｶｰﾄﾞ B: ｱｷ 3,123MB ｾﾞﾝﾀｲ 3,776MB", "AIRDESK.SDC の SD カードの空きと全体: " + Row(6).Trim());
+        Png("launcher-sd-row6.png");
+        Check(Row(8).Substring(66, 12) == "A:  DRIVES  " && (gat[8, 6] >> 4) == 15, "ESERAMair のアプリは今までどおり (ID の前に A:): " + Row(8).Substring(60).Trim());
+        Check(gch[9, 4] == 0x1C && Row(9)[5] == ' ' && Row(9).Substring(6, 6) == "GARDEN" && Row(9).Contains("ﾃｽﾄ ﾃﾞｰﾀ") && Row(9).Substring(66, 12) == "SD  GARDEN  "
+              && (gat[9, 4] >> 4) == 3 && (gat[9, 6] >> 4) == 3 && (gat[9, 66] >> 4) == 3, "SD カードのアプリは緑で、SD カードの印: " + Row(9).Trim());
+        Check(gch[10, 4] == 0x1A && Row(10).Substring(66, 12) == "DSK AURYN   " && (gat[10, 6] >> 4) == 11, "SD カードの DSK は黄で、フロッピーの印: " + Row(10).Trim());
+        Check(Row(11).Substring(66, 12) == "A:  AF      " && (gat[11, 6] >> 4) == 15, "作業フォルダのアプリは ESERAMair のアプリの表示: " + Row(11).Trim());
+        Check(!Row(9).Contains(",") && !Row(9).Contains("APPS"), "場所の欄はタイトルに出さない");
+        Check(!Row(25).Contains("ﾊﾞｼｮ"), "ESERAMair のアプリを選んでいるときは場所を出さない");
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ B:\\APPS\\GARDEN") && Row(25).Length - Row(25).TrimEnd().Length == 1 && (gat[25, 83] >> 4) == 3, "SD カードのアプリを選ぶと右下に場所: " + Row(25).Trim());
+        Png("launcher-sd.png");
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ B:\\GAMES\\AURYN.DSK") && (gat[25, 83] >> 4) == 11, "DSK は黄で場所: " + Row(25).Trim());
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ｻｷﾞｮｳ B:\\APPS\\AF") && !Row(25).Contains("GAMES"), "作業フォルダ: " + Row(25).Trim());
+        Stick(5);
+        Check(Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ " + "B:\\APPS\\VERYLONG\\SUBFOLDR\\DEEPER\\X.BAS".Substring(38 - 21)) && Row(25).Substring(0, 55).Contains("ESC BASIC"),
+              "長い場所は後ろだけ出して、キーの説明に重ねない: " + Row(25).Trim());
+        Stick(1); Stick(1); Stick(1);
+        Req(60, "LOAD");
+        Check(!Row(25).Contains("IP ") && Row(25).TrimEnd().EndsWith("ﾊﾞｼｮ B:\\APPS\\GARDEN"), "描き直しても右下は選んだアプリの場所");
+        files["AIRDESK.SDC"] = Encoding.ASCII.GetBytes("B: 99 3776\r\n");
+        Req(61, "LOAD");
+        Check(Row(6).Contains("ｱｷ    99MB "), "LOAD で AIRDESK.SDC も読み直す: " + Row(6).Trim());
+        files["AIRDESK.SDC"] = Encoding.ASCII.GetBytes("XYZ\r\n");
+        Req(62, "LOAD");
+        Check(Row(6).Contains("(SD ﾘﾝｸ ﾉ ｱﾄﾃﾞ ﾃﾞﾏｽ)"), "形の違う AIRDESK.SDC は使わない: " + Row(6).Trim());
 
         // ---- アプリがないとき・AIRDESK.CAT がないとき
         Boot(Cat("", 0));

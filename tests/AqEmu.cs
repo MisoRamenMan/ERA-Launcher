@@ -119,6 +119,9 @@ public static class AqEmu
     static void Bdos()
     {
         int fcb = cpu.DE;
+        // AIRDESK.REQ / STS はいつも A: (ESERAMair) で開く (SD カードのフォルダに移って動くアプリでも読めるように)
+        if ((cpu.C == 0x0F || cpu.C == 0x16) && FcbName(fcb).StartsWith("AIRDESK.") && cpu.Mem[fcb] != 1)
+            throw new Exception(FcbName(fcb) + " を A: 以外のドライブ (" + cpu.Mem[fcb] + ") で開こうとしました");
         switch (cpu.C)
         {
             case 0x0F:

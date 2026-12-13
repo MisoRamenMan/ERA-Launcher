@@ -60,7 +60,7 @@ try {
     $mb = FileBytes $d 'AIRDESK.BIN'
     Check ($mb -and $mb.Length -eq (Get-Item (Join-Path $root 'build\AIRDESK.BIN')).Length) 'install: メニュー本体 AIRDESK.BIN'
     Check (@($ab | Where-Object { $_ -ge 0xA6 -and $_ -le 0xDF }).Count -gt 0 -and [Text.Encoding]::GetEncoding(932).GetString($ab).Contains('ﾐﾂｶﾘﾏｾﾝ')) 'install: 半角カナが 1 バイトの MSX コード'
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`n") 'install: ランチャーは空 (待ち 3 秒)'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n0`r`n") 'install: ランチャーは空 (自動起動の行は空と 0)'
     Check ($null -eq (FileBytes $d 'AIRPC.BAS') -and $null -eq (FileBytes $d 'AIRFS.CAC')) 'install: 前の版の PCﾌｫﾙﾀﾞ のファイルを消す'
 
     # 2 回目の install は BAK を作り直さない
@@ -78,7 +78,7 @@ try {
     $d = Dump
     Check ((FileBytes $d 'TEST.BIN').Length -eq 100) 'add: アプリのファイルを書き込む'
     Check ((Text $d 'TEST1.APP') -eq "10 CLEAR 200,&HA000:BLOAD`"TEST.BIN`",R`r`n20 ON ERROR GOTO 30:OPEN `"AIRDESK.MEM`" FOR INPUT AS #1:INPUT #1,H!:CLOSE #1:CLEAR 200,H!:RUN `"AIRDESK.BAS`"`r`n30 RUN `"AIRDESK.BAS`"`r`n" + [char]0x1A) 'add: 起動ファイル (戻るとランチャーに戻る)'
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n3`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: ランチャーに 2 つ並ぶ'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n0`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nTEST2,Second`r`n") 'add: ランチャーに 2 つ並ぶ'
 
     # もう一度 add しても重複しない (最新版の書き直し)
     [IO.File]::WriteAllBytes((Join-Path $tmp 'proj\build\TEST.BIN'), [byte[]](1..120))
@@ -87,17 +87,22 @@ try {
     Check ((FileBytes $d 'TEST.BIN').Length -eq 120) 'push: 最新版で上書き'
     Check (([regex]::Matches((Text $d 'AIRDESK.CAT'), 'TEST1,')).Count -eq 1) 'push: ランチャーで重複しない'
 
-    $out = AD auto test2 -Wait 5
-    Check ((Text (Dump) 'AIRDESK.CAT') -match "^AIRDESK1`r`nTEST2`r`n5`r`n") 'auto: 自動起動と待ち秒数'
-    $out = AD auto NOPE
-    Check ($out -match 'ありません') 'auto: ランチャーにない ID はエラー'
+    $out = AD auto test2
+    Check ($out -match '知らないコマンド') 'auto: 自動起動はやめた (知らないコマンド)'
+    # ERALauncher.exe で SD カードに置いたアプリ (場所の欄) と、前の版の自動起動の行
+    $c0 = Text (Dump) 'AIRDESK.CAT'
+    Put 'AIRDESK.CAT' ([Text.Encoding]::GetEncoding(932).GetBytes($c0.Replace("AIRDESK1`r`n`r`n0`r`n", "AIRDESK1`r`nTEST2`r`n5`r`n").TrimEnd([char]0x1A) + "GARDEN,Garden,SB:\APPS\GARDEN`r`n"))
     $out = AD list
-    Check ($out -match '\* TEST2' -and $out -notmatch '起動ファイルがありません') 'list: 表示'
+    Check ($out -match 'A: TEST2' -and $out -match 'SD GARDEN +Garden +\(B:\\APPS\\GARDEN\)' -and $out -notmatch '自動起動' -and $out -match '起動ファイルがありません') "list: 表示 (場所つき) $out"
 
     $out = AD remove TEST2
     $d = Dump
-    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n5`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`n") 'remove: ランチャーから外し、自動起動も解除'
+    Check ((Text $d 'AIRDESK.CAT') -eq "AIRDESK1`r`n`r`n0`r`nTEST1,ﾃｽﾄ ｱﾌﾟﾘ, ﾜﾝ`r`nGARDEN,Garden,SB:\APPS\GARDEN`r`n") 'remove: ランチャーから外す (SD カードのアプリの場所の欄は残す)'
     Check ($null -eq (FileBytes $d 'TEST2.APP')) 'remove: 起動ファイルを消す'
+    [IO.File]::WriteAllText($ini2, "id=GARDEN`r`ntitle=Garden`r`nboot=END`r`n", (New-Object Text.UTF8Encoding($false)))
+    $out = AD add $ini2
+    Check ($out -match 'SD カードに置いたアプリ' -and $null -eq (FileBytes (Dump) 'GARDEN.APP')) 'add: SD カードに置いたアプリは断る (ESERAMair に戻ってしまうため)'
+    Put 'AIRDESK.CAT' ([Text.Encoding]::GetEncoding(932).GetBytes((Text (Dump) 'AIRDESK.CAT').Replace("GARDEN,Garden,SB:\APPS\GARDEN`r`n", "")))
 
     # 全角のタイトルは断る
     [IO.File]::WriteAllText($ini2, "id=TEST3`r`ntitle=テスト`r`nboot=END`r`n", (New-Object Text.UTF8Encoding($false)))
