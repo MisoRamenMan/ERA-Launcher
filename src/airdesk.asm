@@ -3401,7 +3401,7 @@ tpos:   db 0,5, 1,4, 3,3, 4,2, 6,1, 7,0, 12,10, 13,9, 15,8, 16,7   ; (文字の�
 
 n_cat:  db "AIRDESK CAT"
 n_sdc:  db "AIRDESK SDC"
-s_title: db " << ERA Launcher V1.2 >> ", 0   ; 長さを変えたら上の 25 も直す
+s_title: db " << ERA Launcher V1.3 >> ", 0   ; 長さを変えたら上の 25 も直す
 s_disk: db "ﾃﾞｨｽｸ", 0
 s_disk2: db "ﾃﾞｨｽｸ", 0
 s_used: db "ｼﾖｳ", 0

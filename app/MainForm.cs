@@ -11,10 +11,10 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-public class MainForm : Form
+public partial class MainForm : Form
 {
     public const string AppName = "ERA Launcher";
-    public const string AppVersion = "V1.2";
+    public const string AppVersion = "V1.3";
 
     readonly string dataDir;
     readonly Dictionary<string, string> settings = new Dictionary<string, string>();
@@ -47,7 +47,12 @@ public class MainForm : Form
         BuildUi();
         string host;
         hostBox.Text = settings.TryGetValue("host", out host) && host.Trim().Length > 0 ? host : "eseram.local";
-        FormClosing += (s, e) => { SaveSettings(); if (sd != null) { try { sd.Quit(); } catch { } } };
+        FormClosing += (s, e) =>
+        {
+            if (backupRunning && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; SetStatus("バックアップの作業中です。終わるまで待ってください", true); return; }
+            SaveSettings();
+            if (sd != null) { try { sd.Quit(); } catch { } }
+        };
     }
 
     // ---------------------------------------------------------------- 画面
@@ -189,6 +194,7 @@ public class MainForm : Form
         top.Controls.Add(eseramSummary);
         top.Controls.Add(eseramBar);
         top.Controls.Add(row);
+        AddBackupButtons(row, top);
 
         eseramList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = true, ShowGroups = true };
         eseramList.Columns.Add("名前", 130);
@@ -909,7 +915,8 @@ public class MainForm : Form
             "3. MSX の電源を入れるとランチャーが開きます\n" +
             "4. MSX がランチャーのメニュー画面にいれば、「▶ MSX で起動」で PC からアプリを起動できます\n\n" +
             "【ESERAMair】\n" +
-            "ESERAMair の使用量と、ランチャー・アプリのファイルを用途ごとに見られます。アプリのファイルを消せます。\n\n" +
+            "ESERAMair の使用量と、ランチャー・アプリのファイルを用途ごとに見られます。アプリのファイルを消せます。\n" +
+            "「丸ごとバックアップ…」で中身を全部 PC に保存し、「バックアップから戻す…」で戻せます。戻したあとは MSX の電源を入れ直してください。\n\n" +
             "書き込むときは、MSX をランチャーのメニュー画面か BASIC の Ok で止めておいてください (ディスクを読んでいる最中に書き込むと ESERAMair が止まることがあります)。",
             AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
     }

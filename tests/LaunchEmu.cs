@@ -98,7 +98,7 @@ public static class LaunchEmu
         Check(Row(25).TrimEnd().EndsWith("IP 192.168.1.9") && Row(25).Length - Row(25).TrimEnd().Length == 1 && (gat[25, 73] >> 4) == 15, "右下に ESERAMair の IP アドレス (TCP/IP UNAPI): " + Row(25).Trim());
         Boot(Cat("", 0, Apps));
         Run(60);
-        Check(Row(0).IndexOf("<< ERA Launcher V1.2 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.2 >>"));
+        Check(Row(0).IndexOf("<< ERA Launcher V1.3 >>") == 31, "ロゴ (版つき) は真ん中: " + Row(0).IndexOf("<< ERA Launcher V1.3 >>"));
         Check(Row(6).Substring(2, 15) == "ESERAMair:  4 ｺ" && Row(6).Substring(19, 8) == "SD:  0 ｺ" && Row(6).Substring(66, 11) == "ｱﾌﾟﾘ:   4 ｺ",
               "6 行目: アプリの数 (ESERAMair / SD カード / 全部): " + Row(6).Trim());
         Check(Row(6).Substring(29).StartsWith("SDｶｰﾄﾞ (SD ﾘﾝｸ ﾉ ｱﾄﾃﾞ ﾃﾞﾏｽ) ") && !Row(6).Contains("ｼﾞﾄﾞｳ") && !Row(6).Contains("ﾏﾁｼﾞｶﾝ"),

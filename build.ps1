@@ -43,7 +43,7 @@ $icon = if (Test-Path app\ERALauncher.ico) { '/win32icon:app\ERALauncher.ico' } 
 & $csc /nologo /codepage:65001 /target:winexe /optimize+ /out:build\ERALauncher.exe $icon `
     /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll `
     /resource:src\AIRDESK.BAS,AIRDESK.BAS /resource:src\AUTOEXEC.BAS,AUTOEXEC.BAS /resource:build\AIRDESK.BIN,AIRDESK.BIN /resource:build\SDLINK.BIN,SDLINK.BIN `
-    app\MainForm.cs app\AirDeskCore.cs
+    app\MainForm.cs app\BackupUi.cs app\AirDeskCore.cs app\EseramBackup.cs
 if ($LASTEXITCODE -ne 0) { throw "ERALauncher.exe build failed ($LASTEXITCODE)" }
 
 foreach ($f in 'DRIVES.BIN', 'AIRDESK.BIN', 'SDLINK.BIN', 'ERALauncher.exe') { Write-Host ("{0} {1} バイト" -f $f, (Get-Item "build\$f").Length) }

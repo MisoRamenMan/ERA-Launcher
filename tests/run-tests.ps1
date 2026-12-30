@@ -148,6 +148,14 @@ else {
     }
 }
 
+Write-Host '[丸ごとバックアップと復元 (EseramBackup.cs) と偽の ESERAMair]'
+& $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\BackupTest.exe" /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll "$root\app\AirDeskCore.cs" "$root\app\EseramBackup.cs" "$root\tests\BackupTest.cs"
+if ($LASTEXITCODE -ne 0) { Check $false 'BackupTest.exe のビルド' }
+else {
+    & "$root\build\BackupTest.exe"
+    Check ($LASTEXITCODE -eq 0) 'EseramBackup.cs のテスト'
+}
+
 Write-Host '[airdeskq.inc (PC から終わらせる部品) を Z80 エミュレータで]'
 & $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\AqEmu.exe" "$root\tests\Z80.cs" "$root\tests\AqEmu.cs"
 if ($LASTEXITCODE -ne 0) { Check $false 'AqEmu.exe のビルド' }
