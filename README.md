@@ -1,4 +1,4 @@
-# ERA Launcher V1.3 — ESERAMair のランチャー
+# ERA Launcher V1.4 — ESERAMair のランチャー
 
 ESERAMair で MSX アプリを開発・利用するときに、`AUTOEXEC.BAS` を書き換えずにアプリを切り替えるための仕組みです。
 開発用のランチャーとして、できるだけ身軽にしています（ESERAMair のファームウェアが新しくなっても移りやすいように）。
