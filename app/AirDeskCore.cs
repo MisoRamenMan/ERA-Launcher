@@ -382,6 +382,36 @@ public class Catalog
     public ShelfApp Find(string id) { return Apps.FirstOrDefault(a => a.Id == id); }
 }
 
+// ランチャーの並べ替え (どれも新しい並びを返す)
+public static class ShelfOrder
+{
+    // ids の順に並べる。ids にないアプリは、今の順のまま後ろに残す
+    public static List<ShelfApp> Sort(IList<ShelfApp> apps, IList<string> ids)
+    {
+        return apps.Select((a, i) => { int p = ids.IndexOf(a.Id); return new { a, k = p < 0 ? ids.Count + i : p }; }).OrderBy(x => x.k).Select(x => x.a).ToList();
+    }
+
+    // 選んだもの (sel) をまとめて、at 番目の行の前 (0 - Count) に入れる
+    public static List<string> MoveTo(IList<string> ids, ICollection<string> sel, int at)
+    {
+        var moving = ids.Where(sel.Contains).ToList();
+        var rest = ids.Where(x => !sel.Contains(x)).ToList();
+        rest.InsertRange(ids.Take(at).Count(x => !sel.Contains(x)), moving);
+        return rest;
+    }
+
+    // 選んだものを 1 つ上 (up) か下へ。端に着いたものはそこで止まる
+    public static List<string> Step(IList<string> ids, ICollection<string> sel, bool up)
+    {
+        var l = ids.ToList();
+        if (!up) l.Reverse();
+        for (int i = 1; i < l.Count; i++)
+            if (sel.Contains(l[i]) && !sel.Contains(l[i - 1])) { var t = l[i]; l[i] = l[i - 1]; l[i - 1] = t; }
+        if (!up) l.Reverse();
+        return l;
+    }
+}
+
 // PC で付けるタイトル。MSX のランチャーは「名前  説明」(空白 2 つで区切る) を、名前 24 文字・説明 34 文字の欄に出す
 //  MSX で表示できる字 (MsxChars: 英数字・記号・半角カナ・ひらがな・♠♥♣♦○●) だけ。全角カタカナなどは MsxChars.Normalize で直してから渡す
 //  "," は AIRDESK.CAT の区切りなので使えない。濁点 ﾞ ﾟ も 1 文字に数える (MSX の画面でも 1 文字分)
@@ -663,6 +693,17 @@ public class Shelf
         if (e == null) throw new Exception(id + " はランチャーにありません");
         e.Title = title;
         Write(cat);
+    }
+
+    // 並び順を変える。書く直前に読み直し、いまランチャーにあるアプリの順番だけを変える (その間に MSX の DEL で外したものは戻さない)。変わらなければ書かない
+    public bool SetOrder(IList<string> ids)
+    {
+        var cat = ReadInstalled();
+        var next = ShelfOrder.Sort(cat.Apps, ids);
+        if (next.SequenceEqual(cat.Apps)) return false;
+        cat.Apps = next;
+        Write(cat);
+        return true;
     }
 
     public void Remove(string id)

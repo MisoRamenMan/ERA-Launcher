@@ -50,6 +50,7 @@ public partial class MainForm : Form
         FormClosing += (s, e) =>
         {
             if (backupRunning && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; SetStatus("バックアップの作業中です。終わるまで待ってください", true); return; }
+            if (newOrder != null && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; closeAfterOrder = true; SaveOrder(); return; }   // 変えた並び順を書いてから閉じる
             SaveSettings();
             if (sd != null) { try { sd.Quit(); } catch { } }
         };
@@ -141,9 +142,15 @@ public partial class MainForm : Form
         shelfList.Columns.Add("場所", 170);
         shelfList.Columns.Add("アプリ定義", 260);
         shelfList.DragEnter += (s, e) => { if (DroppedFiles(e.Data, ".ini").Length > 0) e.Effect = DragDropEffects.Copy; };
-        shelfList.DragDrop += (s, e) => AddApps(DroppedFiles(e.Data, ".ini"));
+        shelfList.DragDrop += (s, e) => { if (!draggingRows) AddApps(DroppedFiles(e.Data, ".ini")); };
         shelfList.DoubleClick += (s, e) => PushSelected();
-        shelfList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Delete) RemoveSelected(); else if (e.KeyCode == Keys.F2) RenameSelected(); };
+        shelfList.KeyDown += (s, e) =>
+        {
+            if (e.Alt && (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)) { StepSelected(e.KeyCode == Keys.Up); e.Handled = e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Delete) RemoveSelected();
+            else if (e.KeyCode == Keys.F2) RenameSelected();
+        };
+        SetupOrder();
         actionControls.Add(shelfList);
 
         var side = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 214 + SystemInformation.VerticalScrollBarWidth, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(14, 0, 0, 0), AutoScroll = true };
@@ -157,6 +164,11 @@ public partial class MainForm : Form
         side.Controls.Add(MakeButton("選んだアプリを更新", (s, e) => PushSelected()));
         side.Controls.Add(MakeButton("タイトルを変える…", (s, e) => RenameSelected()));
         side.Controls.Add(MakeButton("ランチャーから外す", (s, e) => RemoveSelected()));
+        var order = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        var upBtn = MakeButton("▲ 上へ", (s, e) => StepSelected(true), 92); upBtn.Margin = new Padding(0, 0, 6, 6);
+        order.Controls.Add(upBtn);
+        order.Controls.Add(MakeButton("▼ 下へ", (s, e) => StepSelected(false), 92));
+        side.Controls.Add(order);
         side.Controls.Add(MakeHeading("SD カード (SD Mapper)"));
         side.Controls.Add(MakeButton("SD カードへ移す…", (s, e) => SdMoveSelected()));
         side.Controls.Add(MakeButton("ESERAMair へ戻す…", (s, e) => SdBackSelected()));
@@ -366,6 +378,7 @@ public partial class MainForm : Form
 
     void ShowShelf(Catalog cat, HashSet<string> missing)
     {
+        if (cat != null && newOrder != null) cat.Apps = ShelfOrder.Sort(cat.Apps, newOrder);   // まだ書いていない並び順を画面で戻さない
         shelf = cat;
         shelfList.BeginUpdate();
         shelfList.Items.Clear();
@@ -401,6 +414,130 @@ public partial class MainForm : Form
             }
             catch { }
         return null;
+    }
+
+    // ---- 並べ替え (ドラッグ、▲▼、Alt + ↑↓)。落ち着いてから 1 秒後に AIRDESK.CAT を書く
+    List<string> newOrder, oldOrder;    // まだ書いていない並び順と、変える前の並び順 (なければ null)
+    string orderHost;
+    bool draggingRows, closeAfterOrder;
+    System.Windows.Forms.Timer orderTimer;
+    Panel dropLine;
+
+    void SetupOrder()
+    {
+        orderTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+        orderTimer.Tick += (s, e) => SaveOrder();
+        dropLine = new Panel { Height = 3, BackColor = Accent, Visible = false };
+        shelfList.Controls.Add(dropLine);
+        shelfList.ItemDrag += (s, e) =>
+        {
+            if (busy || e.Button != MouseButtons.Left || shelfList.SelectedItems.Count == 0) return;
+            draggingRows = true;
+            orderTimer.Stop();
+            try { shelfList.DoDragDrop("ERA Launcher", DragDropEffects.Move); }
+            finally
+            {
+                draggingRows = false;
+                dropLine.Visible = false;
+                if (newOrder != null) orderTimer.Start();
+            }
+        };
+        shelfList.DragOver += (s, e) =>
+        {
+            if (!draggingRows) return;
+            e.Effect = DragDropEffects.Move;
+            int y = shelfList.PointToClient(new Point(e.X, e.Y)).Y;
+            ScrollForDrag(y);
+            int at = DropIndex(y), n = shelfList.Items.Count;
+            var r = shelfList.GetItemRect(at < n ? at : n - 1);
+            dropLine.SetBounds(0, (at < n ? r.Top : r.Bottom) - 1, shelfList.ClientSize.Width, 3);
+            dropLine.Visible = true;
+        };
+        shelfList.DragLeave += (s, e) => dropLine.Visible = false;
+        shelfList.DragDrop += (s, e) =>
+        {
+            if (!draggingRows) return;
+            dropLine.Visible = false;
+            ApplyOrder(ShelfOrder.MoveTo(ListIds(), SelectedIds(), DropIndex(shelfList.PointToClient(new Point(e.X, e.Y)).Y)));
+        };
+    }
+
+    List<string> ListIds() { return shelfList.Items.Cast<ListViewItem>().Select(i => (string)i.Tag).ToList(); }
+
+    // 放す場所の高さ y -> その行の前に入れる番号 (0 - 行の数)
+    int DropIndex(int y)
+    {
+        for (int i = 0; i < shelfList.Items.Count; i++) { var r = shelfList.GetItemRect(i); if (y < r.Top + r.Height / 2) return i; }
+        return shelfList.Items.Count;
+    }
+
+    // 上か下の端に近づいたら 1 行ずつ動かす
+    void ScrollForDrag(int y)
+    {
+        if (shelfList.TopItem == null) return;
+        int h = shelfList.TopItem.Bounds.Height, top = shelfList.TopItem.Index;
+        int shown = Math.Max(1, (shelfList.ClientSize.Height - shelfList.TopItem.Bounds.Top) / h);
+        int to = y < shelfList.TopItem.Bounds.Top + h / 2 ? top - 1 : y > shelfList.ClientSize.Height - h / 2 ? top + shown : -1;
+        if (to < 0 || to >= shelfList.Items.Count) return;
+        dropLine.Visible = false;
+        shelfList.EnsureVisible(to);
+    }
+
+    void StepSelected(bool up)
+    {
+        if (busy) return;
+        var sel = SelectedIds();
+        if (sel.Count == 0) { SetStatus("動かすアプリを一覧で選んでください"); return; }
+        ApplyOrder(ShelfOrder.Step(ListIds(), sel, up));
+        var items = shelfList.SelectedItems;
+        if (items.Count > 0) items[up ? 0 : items.Count - 1].EnsureVisible();
+    }
+
+    void ApplyOrder(List<string> ids)
+    {
+        var now = ListIds();
+        if (shelf == null || ids.SequenceEqual(now)) return;
+        if (newOrder == null) { oldOrder = now; orderHost = hostBox.Text; }
+        newOrder = ids;
+        ShowOrder(ids);
+        SetStatus("並び順を変えました。まもなく ESERAMair に保存します…");
+        orderTimer.Stop();
+        orderTimer.Start();
+    }
+
+    // 一覧の行を ids の順に並べ直す (選んだ行はそのまま)
+    void ShowOrder(List<string> ids)
+    {
+        if (shelf != null) shelf.Apps = ShelfOrder.Sort(shelf.Apps, ids);
+        var items = shelfList.Items.Cast<ListViewItem>().OrderBy(i => { int p = ids.IndexOf((string)i.Tag); return p < 0 ? int.MaxValue : p; }).ToArray();
+        var sel = SelectedIds();
+        string focus = shelfList.FocusedItem == null ? null : (string)shelfList.FocusedItem.Tag;
+        shelfList.BeginUpdate();
+        shelfList.Items.Clear();
+        shelfList.Items.AddRange(items);
+        foreach (var i in items) { i.Selected = sel.Contains((string)i.Tag); if ((string)i.Tag == focus) i.Focused = true; }
+        shelfList.EndUpdate();
+    }
+
+    async void SaveOrder()
+    {
+        orderTimer.Stop();
+        if (newOrder == null) return;
+        if (busy || draggingRows) { orderTimer.Start(); return; }       // ほかの作業が終わってから書く
+        var ids = newOrder; var back = oldOrder;
+        if (hostBox.Text != orderHost) { newOrder = oldOrder = null; ShowOrder(back); closeAfterOrder = false; SetStatus("接続先が変わったので、並び順は保存しませんでした", true); return; }
+        var active = ActiveControl;
+        bool shown = false;
+        List<string> now = null;
+        bool ok = await RunOp("並び順を保存", c => { var sh = new Shelf(c); if (sh.SetOrder(ids)) try { shown = new LauncherLink(c).Reload(); } catch { } now = sh.ReadInstalled().Apps.Select(a => a.Id).ToList(); });
+        newOrder = oldOrder = null;
+        if (active != null && active.CanFocus) active.Focus();          // 作業中に押せなくした一覧・ボタンへ戻す
+        if (!ok) { ShowOrder(back); closeAfterOrder = false; return; }
+        string msg = "並び順を保存しました" + (shown ? " (MSX のランチャーにも出しました)" : " (MSX では、次にランチャーを開いたときに変わります)");
+        SetStatus(msg);
+        Log(msg);
+        if (closeAfterOrder) { Close(); return; }
+        if (!now.SequenceEqual(ListIds())) RefreshShelf(true);          // その間に MSX で外したアプリなどを画面にも出す
     }
 
     List<string> SelectedIds() { return shelfList.SelectedItems.Cast<ListViewItem>().Select(i => (string)i.Tag).ToList(); }

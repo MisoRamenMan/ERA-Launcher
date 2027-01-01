@@ -231,6 +231,24 @@ public static class CoreTest
         Check(sh.Read().Find("TOOL").Title == "My Folder  files on PC", "MSX をセットアップし直しても PC で付けたタイトルは残る");
         Check(Throws(() => sh.SetTitle("NOSUCH", "X")) != null, "ランチャーにない ID は断る");
 
+        Console.WriteLine("--- 並べ替え");
+        var abcd = new[] { "A", "B", "C", "D" };
+        Func<IEnumerable<string>, string> join = l => string.Concat(l);
+        Check(join(ShelfOrder.MoveTo(abcd, new[] { "D" }, 1)) == "ADBC" && join(ShelfOrder.MoveTo(abcd, new[] { "A" }, 4)) == "BCDA", "1 つを上へ・いちばん下へ移す");
+        Check(join(ShelfOrder.MoveTo(abcd, new[] { "B" }, 1)) == "ABCD" && join(ShelfOrder.MoveTo(abcd, new[] { "B" }, 2)) == "ABCD", "自分の前後に放しても変わらない");
+        Check(join(ShelfOrder.MoveTo(abcd, new[] { "D", "A" }, 2)) == "BADC", "離れた 2 つをまとめて移す (元の順のまま)");
+        Check(join(ShelfOrder.Step(abcd, new[] { "C" }, true)) == "ACBD" && join(ShelfOrder.Step(abcd, new[] { "C" }, false)) == "ABDC", "1 つ上へ・下へ");
+        Check(join(ShelfOrder.Step(abcd, new[] { "A", "B" }, true)) == "ABCD" && join(ShelfOrder.Step(abcd, new[] { "A", "C" }, true)) == "ACBD" && join(ShelfOrder.Step(abcd, new[] { "B", "D" }, false)) == "ACBD", "端に着いたものは止まる");
+        var keepCat = sh.Read();
+        var ocat = new Catalog();
+        ocat.Apps.Add(new ShelfApp { Id = "A", Title = "Aa  ｾﾂﾒｲ" }); ocat.Apps.Add(new ShelfApp { Id = "B", Title = "Bb", Loc = "DB:\\GAMES\\B.DSK" }); ocat.Apps.Add(new ShelfApp { Id = "C", Title = "Cc" });
+        sh.Write(ocat);
+        Check(sh.SetOrder(new[] { "C", "X", "A" }), "並び順を書く");
+        var oa = sh.Read().Apps;
+        Check(join(oa.Select(a => a.Id)) == "CAB" && oa[1].Title == "Aa  ｾﾂﾒｲ" && oa[2].Loc == "DB:\\GAMES\\B.DSK", "外したアプリ (X) は戻らず、増えたアプリ (B) は後ろに残る。タイトルと場所はそのまま");
+        Check(!sh.SetOrder(new[] { "C", "A", "B" }), "同じ並びなら書かない");
+        sh.Write(keepCat);
+
         Console.WriteLine("--- ESERAMair の中身");
         long total, free;
         var ef = EseramContents.Read(c, out total, out free);

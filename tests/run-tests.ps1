@@ -148,6 +148,24 @@ else {
     }
 }
 
+Write-Host '[並べ替えの画面 (MainForm) と偽の ESERAMair]'
+& $csc /nologo /codepage:65001 /optimize+ /main:OrderUiTest "/out:$root\build\OrderUiTest.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll "/resource:$root\src\AIRDESK.BAS,AIRDESK.BAS" "/resource:$root\src\AUTOEXEC.BAS,AUTOEXEC.BAS" "/resource:$root\build\AIRDESK.BIN,AIRDESK.BIN" "/resource:$root\build\SDLINK.BIN,SDLINK.BIN" "$root\app\MainForm.cs" "$root\app\BackupUi.cs" "$root\app\AirDeskCore.cs" "$root\app\EseramBackup.cs" "$root\tests\OrderUiTest.cs"
+if ($LASTEXITCODE -ne 0) { Check $false 'OrderUiTest.exe のビルド' }
+else {
+    $port3 = 18183
+    $mock3 = Start-Job -ScriptBlock { param($p, $s) & $s -Port $p } -ArgumentList $port3, (Join-Path $PSScriptRoot 'mock-eseram.ps1')
+    try {
+        $up = $false
+        for ($i = 0; $i -lt 50 -and -not $up; $i++) {
+            try { $null = Invoke-WebRequest "http://localhost:$port3/fat/status" -UseBasicParsing -TimeoutSec 2; $up = $true } catch { Start-Sleep -Milliseconds 200 }
+        }
+        & "$root\build\OrderUiTest.exe" $port3 "$root\build"
+        Check ($LASTEXITCODE -eq 0) '並べ替えの画面のテスト'
+    } finally {
+        try { $null = Invoke-WebRequest "http://localhost:$port3/__quit" -UseBasicParsing -TimeoutSec 2 } catch { }
+        Stop-Job $mock3 -ErrorAction SilentlyContinue; Remove-Job $mock3 -Force -ErrorAction SilentlyContinue
+    }
+}
 Write-Host '[丸ごとバックアップと復元 (EseramBackup.cs) と偽の ESERAMair]'
 & $csc /nologo /codepage:65001 /optimize+ "/out:$root\build\BackupTest.exe" /r:System.Web.Extensions.dll /r:Microsoft.VisualBasic.dll "$root\app\AirDeskCore.cs" "$root\app\EseramBackup.cs" "$root\tests\BackupTest.cs"
 if ($LASTEXITCODE -ne 0) { Check $false 'BackupTest.exe のビルド' }
